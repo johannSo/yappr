@@ -21,6 +21,13 @@
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
 
+    <!-- To see which keyboard someone uses, and which of them take speech. -->
+    <queries>
+        <intent>
+            <action android:name="android.view.InputMethod" />
+        </intent>
+    </queries>
+
     <!-- No backup: what was said and the key to the computer stay on this
          phone. -->
     <application
@@ -64,6 +71,39 @@
                 android:name="android.view.im"
                 android:resource="@xml/method" />
         </service>
+
+        <!-- What other keyboards change to when someone taps their microphone. An
+             input method of its own, so that nobody has to turn on Yappr's
+             keyboard for it. Only the system may bind to it. -->
+        <service
+            android:name=".YapprVoiceService"
+            android:label="@string/voice_name"
+            android:permission="android.permission.BIND_INPUT_METHOD"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data
+                android:name="android.view.im"
+                android:resource="@xml/voice" />
+        </service>
+
+        <!-- The same for apps that ask whoever takes speech, such as SwiftKey.
+             Any app may open it. It is turned on in the app's settings, because
+             it makes Android ask people which app they want. -->
+        <activity
+            android:name=".VoiceInputActivity"
+            android:label="@string/voice_name"
+            android:theme="@style/Theme.yappr.Panel"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
+            android:excludeFromRecents="true"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
 
         <!-- The floating bubble: a microphone beside whatever text field is in
              use. An accessibility service, as nothing else is told a text

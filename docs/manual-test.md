@@ -134,6 +134,12 @@ automatic tests.
       the text is on the phone's clipboard, and nothing is typed on the other.
 - [ ] Sort them under "Transcribe on" in the app's Settings, and turn the first one
       off while you speak. The other one writes all of it.
+- [ ] Keep another keyboard, set it up as "Your own keyboard" says, and speak through
+      its microphone into a chat and a browser. The text is there once, and the
+      keyboard is back. Cancel once, too. Try one from F-Droid and SwiftKey.
+- [ ] The same with the computer off. The keyboard is back after the message, and the
+      recording is in the History.
+- [ ] On a Samsung phone and with Gboard, the page says that it isn't possible.
 - [ ] Take a call while it listens.
 - [ ] Add the tile in the app's Settings, under "A tile for notes". Swipe down in a
       chat with the keyboard open, tap the tile, speak, and tap it again. The keyboard

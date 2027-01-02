@@ -31,7 +31,6 @@
     <!-- The keyboard (YapprKeyboardService.kt). -->
     <string name="keyboard_name" translatable="false">Yappr</string>
     <string name="keyboard_subtype">Keyboard</string>
-    <string name="keyboard_subtype_voice">Dictation</string>
     <string name="keyboard_password">Passwords are better typed</string>
     <string name="keyboard_speak">Speak</string>
     <string name="keyboard_done">Done</string>
@@ -88,4 +87,14 @@
     <string name="note_done">Done</string>
     <string name="note_cancel">Throw away</string>
     <string name="note_waits">Your note waits in the History</string>
+
+    <!-- For other keyboards and apps (Voice.kt). -->
+    <string name="voice_name" translatable="false">Yappr Voice</string>
+    <string name="voice_subtype">Dictation</string>
+    <string name="voice_for">For %1$s</string>
+    <string name="voice_listening">Listening. Tap the check mark when you’re done</string>
+    <string name="voice_writing">Your text is on its way</string>
+    <string name="voice_tap">Tap the microphone to speak</string>
+    <string name="voice_setup">Something is missing before you can speak. Yappr shows you what</string>
+    <string name="voice_open">Open Yappr</string>
 </resources>

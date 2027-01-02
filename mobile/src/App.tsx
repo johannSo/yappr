@@ -5,6 +5,7 @@ import { Dictation } from "./pages/Dictation";
 import { History } from "./pages/History";
 import { Keyboard } from "./pages/Keyboard";
 import { Settings } from "./pages/Settings";
+import { Voice } from "./pages/Voice";
 import { chosenOf, useHistory, useSnapshot } from "./phone";
 import { Setup } from "./setup/Setup";
 import { Tile } from "./setup/Tile";
@@ -26,9 +27,10 @@ export const App = () => {
   const [typing, setTyping] = useState(false);
   const [keyboard, setKeyboard] = useState(false);
   const [tile, setTile] = useState(false);
+  const [voice, setVoice] = useState(false);
   const [adding, setAdding] = useState(false);
 
-  // The bubble, the keyboard or the tile is missing something and sent someone
+  // The bubble, a keyboard or the tile is missing something and sent someone
   // here, or a note is done.
   useEffect(() => {
     const look = () => {
@@ -40,6 +42,13 @@ export const App = () => {
         setTab("settings");
         setKeyboard(true);
       }
+      if (setup?.takeVoiceRequest()) {
+        setTyping(false);
+        setTile(false);
+        setKeyboard(false);
+        setTab("settings");
+        setVoice(true);
+      }
       if (setup?.takeTileRequest()) {
         setTyping(false);
         setTile(true);
@@ -49,6 +58,7 @@ export const App = () => {
         setTyping(false);
         setTile(false);
         setKeyboard(false);
+        setVoice(false);
         setOpen(entry || null);
         setTab("history");
       }
@@ -87,6 +97,8 @@ export const App = () => {
         <Tile chosen={chosen} onBack={() => setTile(false)} />
       ) : keyboard ? (
         <Keyboard now={now} onBack={() => setKeyboard(false)} />
+      ) : voice ? (
+        <Voice now={now} onBack={() => setVoice(false)} />
       ) : tab === "dictation" ? (
         <Dictation
           now={now}
@@ -106,6 +118,7 @@ export const App = () => {
           onTyping={() => setTyping(true)}
           onKeyboard={() => setKeyboard(true)}
           onTile={() => setTile(true)}
+          onVoice={() => setVoice(true)}
           onAdd={() => setAdding(true)}
         />
       )}
@@ -119,6 +132,7 @@ export const App = () => {
               setTyping(false);
               setKeyboard(false);
               setTile(false);
+              setVoice(false);
               setOpen(null);
               setTab(id);
             }}

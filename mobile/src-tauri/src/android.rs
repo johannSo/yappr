@@ -26,6 +26,7 @@ use yappr_phone::{
         layout::{Page, Point},
         words_back,
     },
+    voice::{self, End, Opened},
 };
 
 /// What happened and Kotlin hasn't heard of yet.
@@ -39,8 +40,10 @@ fn place(number: jint) -> Place {
     match number {
         0 => Place::App,
         1 => Place::Keyboard,
-        2 => Place::Bubble,
-        _ => Place::Tile,
+        3 => Place::Tile,
+        4 => Place::VoiceMethod,
+        5 => Place::VoiceRequest,
+        _ => Place::Bubble,
     }
 }
 
@@ -659,4 +662,48 @@ pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeDeleteClip<'l>
     if let Some((typing, clip)) = typing().zip(text(&mut env, &clip)) {
         typing.delete_clip(&clip);
     }
+}
+
+// Speaking for another keyboard or app. `Voice.kt` has the other side of these.
+
+/// What happens first when someone tapped a microphone there.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Voice_nativeFirst<'l>(
+    env: JNIEnv<'l>,
+    _: JClass<'l>,
+    microphone: jboolean,
+    password: jboolean,
+    wanted: jboolean,
+    trusted: jboolean,
+) -> jstring {
+    let opened = Opened {
+        microphone: microphone != 0,
+        password: password != 0,
+        wanted: wanted != 0,
+        trusted: trusted != 0,
+    };
+    json(&env, phone().map(|p| p.voice(opened)))
+}
+
+/// How to go back after this end, which has the name it has in Rust.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Voice_nativeBack<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    end: JString<'l>,
+) -> jstring {
+    let end = text(&mut env, &end)
+        .and_then(|end| serde_json::from_value::<End>(serde_json::Value::String(end)).ok());
+    json(&env, phone().zip(end).map(|(p, end)| p.back(end)))
+}
+
+/// How the microphone button of this keyboard finds Yappr.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Voice_nativeReaches<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    package: JString<'l>,
+) -> jstring {
+    let package = text(&mut env, &package);
+    json(&env, package.map(|p| voice::reaches(&p)))
 }

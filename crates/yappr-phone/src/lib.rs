@@ -9,6 +9,7 @@ mod order;
 pub mod taught;
 pub mod tile;
 pub mod typing;
+pub mod voice;
 
 use anyhow::{Context, Result};
 use history::{Entry, History, Journal, SHORTEST, samples};
@@ -47,6 +48,10 @@ pub enum Place {
     Bubble,
     /// The one in Quick Settings, see [`tile`].
     Tile,
+    /// Yappr Voice, which another keyboard changed to.
+    VoiceMethod,
+    /// The panel that another app asked for.
+    VoiceRequest,
 }
 
 /// Where the text should go.

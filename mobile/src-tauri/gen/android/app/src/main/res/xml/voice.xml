@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Describes Yappr Voice to Android. Other keyboards look for a subtype with the
+     mode "voice". It has to be the only one, and in use without being chosen:
+     Android 14 looks at no more subtypes than those in use. -->
+<input-method xmlns:android="http://schemas.android.com/apk/res/android"
+    android:settingsActivity="io.github.johannso.yappr.MainActivity"
+    android:supportsSwitchingToNextInputMethod="true">
+    <subtype
+        android:label="@string/voice_subtype"
+        android:imeSubtypeMode="voice"
+        android:imeSubtypeLocale=""
+        android:isAuxiliary="true"
+        android:overridesImplicitlyEnabledSubtype="true"
+        android:isAsciiCapable="true" />
+</input-method>

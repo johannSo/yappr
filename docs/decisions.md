@@ -487,6 +487,36 @@ They are in the git history before 1.0. `data/` is untouched.
 - **Words that sound alike are only offered for what was spoken,** because only there
   is that the usual mistake. Nothing is changed by itself. The last five spoken texts
   are kept in memory for it.
+- **Another keyboard's microphone reaches Yappr in two ways.** Most change to an
+  input method that is made for speaking: Yappr Voice. SwiftKey asks Android for any
+  app that takes speech. How each does it was read in its source: HeliBoard,
+  OpenBoard, FlorisBoard, AnySoftKeyboard, Unexpected Keyboard, Fossify Keyboard,
+  Thumb-Key and Fcitx 5. SwiftKey 9.10 and Samsung's 5.9 were taken apart. For
+  Android's old keyboard it's what FUTO Voice Input says. Gboard's button asks for
+  its own microphone and offers no other app, and Samsung's offers Samsung, Google
+  or none.
+- **There is no `RecognitionService`,** Android's third way. None of these keyboards
+  lets you choose one: SwiftKey only calls Google's by name. It also has no window,
+  so nobody would see that Yappr listens.
+- **Yappr Voice is an input method of its own,** not part of Yappr's keyboard. So it
+  can be on while the keyboard is off. The keyboard no longer says that it's for
+  speaking, or FlorisBoard could open the keys instead.
+- **Google's own voice input wins if it's on.** Android and SwiftKey look for it
+  first. Yappr can't change that, so its page says to turn it off.
+- **"Answer other apps" is off until someone turns it on.** Otherwise Android would
+  ask everyone with Yappr which app to use for speech, and any app could open it.
+- **An app can't get at the microphone through Yappr.** Without the permission
+  itself, it only gets Yappr's window, and someone has to tap there. Yappr listens
+  only while its window is in front, and names the app. The app gets the text of
+  this one recording and nothing else. If no app waits for a text, the window closes
+  at once.
+- **Whoever leaves while it listens finds the text on the clipboard.** The app is
+  told that it was cancelled. Only the cross throws the recording away.
+- **SwiftKey doesn't say that a field is for a password,** and offers its microphone
+  there too. Yappr can't refuse what it doesn't know, so the page warns. Yappr Voice
+  sees the field and refuses.
+- **The language that the other app asks for is ignored.** It's the keyboard's
+  guess. The languages from Yappr's settings count, as in the bubble.
 - **A password manager's suggestions are drawn by Android.** The keyboard only gives
   them room and never sees what they say.
 - Passwords can't be spoken. What is said into a private tab isn't kept once it's

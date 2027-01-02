@@ -8,8 +8,8 @@ import org.json.JSONObject
 
 /**
  * One dictation at a time, from pressing the button to the text. The app, the
- * keyboard, the bubble and the tile's notes each have one and only show what it
- * says.
+ * keyboard, the bubble, the tile's notes and the voice input for others each have
+ * one and only show what it says.
  */
 class Dictation(
   private val context: Context,
@@ -28,6 +28,12 @@ class Dictation(
     say(problem?.let { context.getString(R.string.kept, it) } ?: context.getString(R.string.saved))
   }
 
+  /**
+   * For someone who asked for this dictation alone, and wants to know how it
+   * ended. They never get the text of an earlier one.
+   */
+  var ended: ((JSONObject) -> Unit)? = null
+
   var phase = Phase.IDLE
     private set
   private var id = 0L
@@ -45,6 +51,9 @@ class Dictation(
     stop()
     Phone.leave(place)
   }
+
+  /** Whoever had this one is gone. */
+  fun forget() = Phone.forget(place, this)
 
   fun microphoneAllowed() =
     context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
@@ -107,7 +116,8 @@ class Dictation(
 
   override fun onLink() = changed()
 
-  override fun type(text: String) = type.invoke(text)
+  override fun type(id: Long, text: String) =
+    (ended == null || id == this.id) && type.invoke(text)
 
   override fun onEvent(event: JSONObject) {
     // Late news about an earlier one still says where its text is.
@@ -154,6 +164,7 @@ class Dictation(
       else -> return
     }
     changed()
+    if (current && phase == Phase.IDLE) ended?.invoke(event)
   }
 
   private companion object {

@@ -139,7 +139,7 @@ class YapprBubbleService : AccessibilityService() {
 
   private fun textFieldInUse(): Boolean {
     // Yappr's own keyboard has its own microphone.
-    if (YapprKeyboardService.onScreen) return false
+    if (YapprKeyboardService.onScreen || YapprVoiceService.onScreen) return false
     return try {
       val focused = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
       // Nothing dictated should be seen going into a password.
