@@ -8,7 +8,8 @@ import org.json.JSONObject
 
 /**
  * One dictation at a time, from pressing the button to the text. The app, the
- * keyboard and the bubble each have one and only show what it says.
+ * keyboard, the bubble and the tile's notes each have one and only show what it
+ * says.
  */
 class Dictation(
   private val context: Context,
@@ -21,6 +22,11 @@ class Dictation(
   private val type: (String) -> Boolean,
 ) : Phone.Listener {
   enum class Phase { IDLE, RECORDING, WRITING }
+
+  /** Says that this one is in the history, with the problem if it has no text. */
+  var sayKept: (Long, String?) -> Unit = { _, problem ->
+    say(problem?.let { context.getString(R.string.kept, it) } ?: context.getString(R.string.saved))
+  }
 
   var phase = Phase.IDLE
     private set
@@ -59,8 +65,9 @@ class Dictation(
   fun start(toComputer: Boolean = false, private: Boolean = false): Boolean {
     if (phase == Phase.RECORDING) return false
     val id = Phone.start(place, toComputer, private)
-    if (id == 0L) {
-      say(context.getString(R.string.cant_record))
+    if (id <= 0L) {
+      val why = if (id == Phone.BUSY) R.string.already_listening else R.string.cant_record
+      say(context.getString(why))
       return false
     }
     val recorder = Recorder(id)
@@ -138,7 +145,11 @@ class Dictation(
       "failed" -> {
         if (current) phase = Phase.IDLE
         val problem = event.optString("problem").replaceFirstChar { it.uppercase() }
-        say(context.getString(R.string.kept, problem))
+        sayKept(event.optLong("id"), problem)
+      }
+      "saved" -> {
+        if (current) phase = Phase.IDLE
+        sayKept(event.optLong("id"), null)
       }
       else -> return
     }

@@ -366,7 +366,7 @@ They are in the git history before 1.0. `data/` is untouched.
   and keyboard work. What it says to the computer is Yappr's own protocol, so the
   computer needs no second open port.
 - **Everything it decides is in `yappr-phone`,** without Android, so that it can be
-  tested together with the real program. App, keyboard and bubble run in one
+  tested together with the real program. App, keyboard, bubble and tile run in one
   process and share one connection to each computer.
 - **The phone is connected to all its computers at once** while it's in use. So it
   knows who is there and doesn't have to wait for one that is off.
@@ -400,7 +400,32 @@ They are in the git history before 1.0. `data/` is untouched.
 - **A locked screen** is asked about in each desktop's own way, since programs that
   lock Hyprland don't tell logind. If a desktop doesn't answer, that counts as
   locked. On others, such as Sway, Yappr looks for the known programs that lock.
-- The connections end 20 seconds after the app, keyboard or bubble is gone.
+- The connections end 20 seconds after the app, keyboard, bubble or tile's note is
+  gone.
+- **A note from the tile only goes into the History,** whatever the Dictation page
+  is set to. Nobody chose a cursor for it, and the one there is may be in a chat.
+  It isn't copied either, because it would replace what someone just copied. It's
+  kept with "Keep a history" off too: it is nowhere else.
+- **An activity nobody sees starts the note.** From Android 11 on, a service only
+  gets the microphone if the app was on the screen when it started, and Android's
+  rules don't name tiles as an exception. Android 11 and 17 do make one, but only
+  for 15 seconds after the tap, and unlocking can take longer. The activity is gone
+  after a moment and leaves the keyboard underneath open, except on Android 8 in
+  apps that don't make room for it. It's the same way on every version.
+- **The tile only records if notifications are allowed.** The notification is what
+  says that Yappr listens while other apps are on the screen, and it has "Throw
+  away". It pops up once Quick Settings are closed, comes back if someone swipes it
+  away, and never says what was said.
+- **A locked phone has to be unlocked before the tile listens,** so that whoever
+  finds it can't use it to listen. Stopping works without, and "Throw away" doesn't
+  from Android 12 on, in case it happens in a pocket.
+- **A second tap on the tile does nothing** for half a second after a note began or
+  ended. Once it's being written, the notification has no buttons, because "Throw
+  away" would be where "Done" just was.
+- **The tile doesn't need a computer that is on,** only one that is paired. If the
+  computer said that it doesn't know the phone any more, that counts until they're
+  paired again, also while it's off. Then the tile leads to the app, which says so.
+- There's no widget for the home screen. The tile is in reach from every app.
 - **Off in the app's Settings means off in Android.** The bubble gives back its
   access instead of only hiding, so Android has to allow it again. No app may turn
   off a keyboard, so Yappr hides its own from Android, which remembers that it was

@@ -7,6 +7,11 @@
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- The phone is the microphone, in the app and in the keyboard. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- A note goes on while someone uses another app, and shows that it
+         does (NoteService.kt). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- The keys of the keyboard, as light or strong as someone likes it. -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-feature android:name="android.hardware.microphone" android:required="true" />
@@ -38,6 +43,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
                 <!-- AndroidTV support -->
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+            <!-- Holding the tile. -->
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
             </intent-filter>
         </activity>
 
@@ -72,6 +81,34 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/bubble" />
         </service>
+
+        <!-- The tile in Quick Settings, which records a note. Only the system
+             may bind to it. -->
+        <service
+            android:name=".YapprTileService"
+            android:label="@string/tile_name"
+            android:icon="@drawable/ic_keyboard_mic"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
+        <service
+            android:name=".NoteService"
+            android:foregroundServiceType="microphone"
+            android:exported="false" />
+        <!-- Not in Yappr's own task, or that one would come to the front. -->
+        <activity
+            android:name=".NoteActivity"
+            android:theme="@style/Theme.yappr.Unseen"
+            android:taskAffinity=""
+            android:launchMode="singleInstance"
+            android:excludeFromRecents="true"
+            android:exported="false" />
 
         <!-- The library that reads the pairing code would tell Google how it is
              used. Without these it has no way to. -->

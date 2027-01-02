@@ -7,6 +7,7 @@ import { Keyboard } from "./pages/Keyboard";
 import { Settings } from "./pages/Settings";
 import { chosenOf, useHistory, useSnapshot } from "./phone";
 import { Setup } from "./setup/Setup";
+import { Tile } from "./setup/Tile";
 import { Typing } from "./setup/Typing";
 
 type Tab = "dictation" | "history" | "settings";
@@ -24,22 +25,41 @@ export const App = () => {
   const [open, setOpen] = useState<number | null>(null);
   const [typing, setTyping] = useState(false);
   const [keyboard, setKeyboard] = useState(false);
+  const [tile, setTile] = useState(false);
   const [adding, setAdding] = useState(false);
 
-  // The bubble or the keyboard is missing something and sent someone here.
+  // The bubble, the keyboard or the tile is missing something and sent someone
+  // here, or a note is done.
   useEffect(() => {
     const look = () => {
       if (document.visibilityState !== "visible") return;
       if (setup?.takeSetupRequest()) setTyping(true);
       if (setup?.takeKeyboardRequest()) {
         setTyping(false);
+        setTile(false);
         setTab("settings");
         setKeyboard(true);
+      }
+      if (setup?.takeTileRequest()) {
+        setTyping(false);
+        setTile(true);
+      }
+      const entry = setup?.takeHistoryRequest() ?? -1;
+      if (entry >= 0) {
+        setTyping(false);
+        setTile(false);
+        setKeyboard(false);
+        setOpen(entry || null);
+        setTab("history");
       }
     };
     look();
     document.addEventListener("visibilitychange", look);
-    return () => document.removeEventListener("visibilitychange", look);
+    window.addEventListener("asked", look);
+    return () => {
+      document.removeEventListener("visibilitychange", look);
+      window.removeEventListener("asked", look);
+    };
   }, []);
 
   if (!now || !entries) return null;
@@ -63,6 +83,8 @@ export const App = () => {
         <Page title="Speak into other apps" onBack={() => setTyping(false)}>
           <Typing />
         </Page>
+      ) : tile ? (
+        <Tile chosen={chosen} onBack={() => setTile(false)} />
       ) : keyboard ? (
         <Keyboard now={now} onBack={() => setKeyboard(false)} />
       ) : tab === "dictation" ? (
@@ -83,6 +105,7 @@ export const App = () => {
           chosen={chosen}
           onTyping={() => setTyping(true)}
           onKeyboard={() => setKeyboard(true)}
+          onTile={() => setTile(true)}
           onAdd={() => setAdding(true)}
         />
       )}
@@ -91,10 +114,11 @@ export const App = () => {
           <button
             key={id}
             type="button"
-            aria-current={tab === id && !typing ? "page" : undefined}
+            aria-current={tab === id && !typing && !tile ? "page" : undefined}
             onClick={() => {
               setTyping(false);
               setKeyboard(false);
+              setTile(false);
               setOpen(null);
               setTab(id);
             }}

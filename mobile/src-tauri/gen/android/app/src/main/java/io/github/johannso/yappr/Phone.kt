@@ -14,13 +14,18 @@ import org.json.JSONObject
 
 /**
  * The way into Rust, where everything is decided (`src-tauri/src/android.rs`,
- * `crates/yappr-phone`). The app, the keyboard and the bubble share it.
+ * `crates/yappr-phone`). The app, the keyboard, the bubble and the tile share it.
  *
  * Everything here belongs to the main thread, except [audio].
  */
 object Phone {
   /** Where someone speaks. The numbers are the same in `android.rs`. */
-  enum class Place(val key: String) { APP("app"), KEYBOARD("keyboard"), BUBBLE("bubble") }
+  enum class Place(val key: String) {
+    APP("app"), KEYBOARD("keyboard"), BUBBLE("bubble"), TILE("tile")
+  }
+
+  /** What a tap on the tile does, in the order of `tile.rs`. */
+  enum class Tap { NOTHING, STOP, UNLOCK, BUSY, APP, START }
 
   interface Listener {
     /** The connection or a setting changed: see [link]. */
@@ -29,6 +34,9 @@ object Phone {
     fun type(text: String): Boolean
     fun onEvent(event: JSONObject)
   }
+
+  /** Something is being recorded already. */
+  const val BUSY = -1L
 
   private val main = Handler(Looper.getMainLooper())
   private val listeners = mutableMapOf<Place, Listener>()
@@ -141,9 +149,12 @@ object Phone {
   fun leave(place: Place) = nativeLeave(place.ordinal)
   fun reconnect() = nativeReconnect()
 
-  /** The recording's number, or 0 if there can't be one now. */
+  /** The recording's number, 0 if there can't be one, or [BUSY]. */
   fun start(place: Place, toComputer: Boolean, private: Boolean) =
     nativeStart(place.ordinal, toComputer, private)
+  /** What a tap on the tile has to do now. */
+  fun tap(locked: Boolean, microphone: Boolean, notifications: Boolean) =
+    Tap.entries[nativeTap(locked, microphone, notifications)]
   /** 16 kHz, one channel, 16 bits. From the microphone's thread. */
   fun audio(id: Long, pcm: ByteArray) = nativeAudio(id, pcm)
   fun stop(id: Long) = nativeStop(id)
@@ -164,6 +175,9 @@ object Phone {
   @JvmStatic private external fun nativeLeave(place: Int)
   @JvmStatic private external fun nativeReconnect()
   @JvmStatic private external fun nativeStart(place: Int, toComputer: Boolean, private: Boolean): Long
+  @JvmStatic private external fun nativeTap(
+    locked: Boolean, microphone: Boolean, notifications: Boolean,
+  ): Int
   @JvmStatic private external fun nativeAudio(id: Long, pcm: ByteArray)
   @JvmStatic private external fun nativeStop(id: Long)
   @JvmStatic private external fun nativeCancel(id: Long)

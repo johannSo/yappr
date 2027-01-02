@@ -86,8 +86,8 @@ Its `typing/` is the keyboard: `typist.rs` is what a key does (start there),
 `guess.rs` and `glide.rs` find words, `tongue.rs` tells the language, `pairs.rs`
 knows which word follows which, `sounds.rs` finds those that sound alike,
 `learned.rs` remembers them. `taught.rs` shares added words with the computers.
-`mobile/` is the app around it: Tauri with screens in React, a keyboard and a
-bubble in Kotlin. A project of its own, see `mobile/README.md`. Its colours come
+`mobile/` is the app around it: Tauri with screens in React, a keyboard, a bubble
+and a tile in Kotlin. A project of its own, see `mobile/README.md`. Its colours come
 from `theme.rs`: `YAPPR_WRITE_THEME=1 cargo test -p yappr the_phone_has`.
 
 ## Rules that are easy to break

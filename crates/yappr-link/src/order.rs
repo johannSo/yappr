@@ -177,7 +177,12 @@ impl Round {
 
     /// The current one, called `name`, has no text.
     pub fn failed(&mut self, problem: &Problem, name: &str) {
-        self.problems.push(problem.explain(name));
+        self.failed_because(problem, problem.explain(name));
+    }
+
+    /// The same if there is more to say about it.
+    pub fn failed_because(&mut self, problem: &Problem, why: String) {
+        self.problems.push(why);
         // What is too long for one is too long for the others as well.
         self.hopeless |= *problem == Problem::TooLong;
     }

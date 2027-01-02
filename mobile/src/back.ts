@@ -3,13 +3,19 @@
 
 import { useEffect, useRef } from "react";
 
+/** Steps of what just closed. */
+let spare = 0;
+
 export const useBack = (close: () => void, open = true) => {
   const latest = useRef(close);
   latest.current = close;
   useEffect(() => {
     if (!open) return;
     let gone = false;
-    history.pushState(null, "");
+    // One page may lead to another. Going back for the first would only arrive
+    // when the second is open, and close that.
+    if (spare > 0) spare -= 1;
+    else history.pushState(null, "");
     const back = () => {
       gone = true;
       latest.current();
@@ -18,7 +24,12 @@ export const useBack = (close: () => void, open = true) => {
     return () => {
       window.removeEventListener("popstate", back);
       // Closed with a button: the step isn't needed any more.
-      if (!gone) history.back();
+      if (gone) return;
+      spare += 1;
+      queueMicrotask(() => {
+        if (spare > 0) history.go(-spare);
+        spare = 0;
+      });
     };
   }, [open]);
 };

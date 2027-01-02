@@ -23,7 +23,7 @@ behaviour. This folder only records, types and draws.
   hand. In `app/src/main/java/io/github/johannso/yappr/`:
   - `Phone.kt` is the way into Rust and hands out what happens.
   - `Dictation.kt` is one dictation, from the button to the text. The app, the
-    keyboard and the bubble each have one.
+    keyboard, the bubble and the tile's notes each have one.
   - `YapprKeyboardService.kt` is the keyboard. `KeysView.kt` has the keys and the
     fingers on them, `BarView.kt` what is above them, `EmojiView.kt` and
     `EmojiSearch.kt` the emoji, `ClipsView.kt` what was copied. `Autofill.kt` makes
@@ -32,6 +32,10 @@ behaviour. This folder only records, types and draws.
     words fit (`crates/yappr-phone/src/typing`).
   - `YapprBubbleService.kt` is the bubble next to a text field, an accessibility
     service. `Blob.kt` draws it and moves it.
+  - `YapprTileService.kt` is the tile in Quick Settings, and `NoteService.kt`
+    records its notes and shows the notification about it. `NoteActivity.kt` is on
+    the screen unseen when a note begins, because Android demands it. What a tap
+    does is in `crates/yappr-phone/src/tile.rs`.
   - `MainActivity.kt` tells the screens which permissions are there and opens
     Android's settings.
   - `Theme.kt` is written by a test, as is `src/theme.css`. The colours are in
@@ -45,7 +49,11 @@ behaviour. This folder only records, types and draws.
 - **Nothing in `android.rs` may panic.** That would end the whole app.
 - Release builds are shrunk. What is only found by name needs a rule in
   `proguard-rules.pro`, or only the release breaks.
-- The screens have their words in place, the keyboard and the bubble in
+- **`NoteService` may only start while Android counts `NoteActivity` as on the
+  screen.** Otherwise Android may refuse, or let it record silence. `speech.pcm`
+  hides that, so check it without the file: `adb shell dumpsys audio | grep yappr`
+  has to say `silenced:false`. Try it straight after unlocking too.
+- The screens have their words in place, the keyboard, the bubble and the tile in
   `res/values/strings.xml`.
 
 ## The keyboard's words
@@ -124,6 +132,12 @@ adb shell ime enable io.github.johannso.yappr/.YapprKeyboardService && adb shell
 
 ```bash
 adb shell settings put secure enabled_accessibility_services io.github.johannso.yappr/io.github.johannso.yappr.YapprBubbleService
+```
+
+Putting the tile into Quick Settings:
+
+```bash
+adb shell cmd statusbar add-tile io.github.johannso.yappr/.YapprTileService
 ```
 
 An emulator hears nothing. A debug build takes speech from a file instead, 16 kHz

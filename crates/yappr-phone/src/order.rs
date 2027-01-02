@@ -28,10 +28,18 @@ impl Inner {
         match who {
             Who::Here => Able::No,
             // Without a connection yet, one is about to begin.
-            Who::Computer(id) => self.remotes.get(id).map_or(Able::Perhaps, |r| {
-                let view = r.view();
-                order::able(view.link, &view.status)
-            }),
+            Who::Computer(id) => {
+                let able = self.remotes.get(id).map_or(Able::Perhaps, |r| {
+                    let view = r.view();
+                    order::able(view.link, &view.status)
+                });
+                // It won't know this phone when it comes back either.
+                if able < Able::Yes && self.forgotten.contains(id) {
+                    Able::No
+                } else {
+                    able
+                }
+            }
         }
     }
 

@@ -3,4 +3,9 @@
     <style name="Theme.yappr" parent="Theme.Material3.DayNight.NoActionBar">
         <!-- Customize your theme here. -->
     </style>
+    <!-- An activity that nobody sees (NoteActivity.kt). -->
+    <style name="Theme.yappr.Unseen" parent="@android:style/Theme.Translucent.NoTitleBar">
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
 </resources>

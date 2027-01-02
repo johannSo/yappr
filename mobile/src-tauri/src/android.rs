@@ -17,7 +17,8 @@ use std::{
 };
 use yappr_dots::{Colours, Scene, Small};
 use yappr_phone::{
-    Phone, Place, To,
+    Cant, Phone, Place, To,
+    tile::{Held, Tap},
     typing::{
         Hand, List, Press, Typing,
         field::Field,
@@ -38,7 +39,8 @@ fn place(number: jint) -> Place {
     match number {
         0 => Place::App,
         1 => Place::Keyboard,
-        _ => Place::Bubble,
+        2 => Place::Bubble,
+        _ => Place::Tile,
     }
 }
 
@@ -135,7 +137,8 @@ pub extern "system" fn Java_io_github_johannso_yappr_Phone_nativeReconnect<'l>(
     }
 }
 
-/// The recording's number, or 0 if there can't be one.
+/// The recording's number. Without one it's 0, or -1 if there is another
+/// recording.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_johannso_yappr_Phone_nativeStart<'l>(
     _: JNIEnv<'l>,
@@ -149,9 +152,28 @@ pub extern "system" fn Java_io_github_johannso_yappr_Phone_nativeStart<'l>(
     } else {
         To::Computer
     };
-    phone()
-        .and_then(|p| p.start(place(at), to, private != 0).ok())
-        .map_or(0, |id| id as jlong)
+    match phone().map(|p| p.start(place(at), to, private != 0)) {
+        Some(Ok(id)) => id as jlong,
+        Some(Err(Cant::Recording)) => -1,
+        _ => 0,
+    }
+}
+
+/// What a tap on the tile does. Kotlin has the same list.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Phone_nativeTap<'l>(
+    _: JNIEnv<'l>,
+    _: JClass<'l>,
+    locked: jboolean,
+    microphone: jboolean,
+    notifications: jboolean,
+) -> jint {
+    let held = Held {
+        locked: locked != 0,
+        microphone: microphone != 0,
+        notifications: notifications != 0,
+    };
+    phone().map_or(Tap::App, |p| p.tap(held)) as jint
 }
 
 #[unsafe(no_mangle)]

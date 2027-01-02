@@ -2,13 +2,15 @@
     <string name="app_name" translatable="false">Yappr</string>
     <string name="main_activity_title" translatable="false">Yappr</string>
 
-    <!-- The keyboard and the bubble (Dictation.kt). -->
+    <!-- The keyboard, the bubble and the tile (Dictation.kt). -->
     <string name="done">Done</string>
     <string name="cancelled">Thrown away</string>
     <string name="copied">Copied. Paste it where you want it</string>
     <string name="nothing_heard">Nobody spoke</string>
     <string name="long_enough">That was 5 minutes. Your text is on its way</string>
     <string name="kept">%1$s. The recording is safe in Yappr</string>
+    <string name="saved">Your note is in the History</string>
+    <string name="already_listening">Yappr is already listening</string>
     <string name="no_microphone">The microphone is busy or off</string>
     <string name="cant_record">There’s no space left for a recording</string>
     <string name="your_computer">your computer</string>
@@ -72,4 +74,18 @@
     <string name="bubble_summary">A floating microphone next to text fields</string>
     <string name="bubble_description">Shows a microphone at the side of the screen while you’re in a text field. Tap or hold it to speak. Your computer turns it into text, which is typed into the field.\n\nYappr uses this access only to notice that you’re in a text field and to type what you said. It doesn’t read or send anything else on your screen.</string>
     <string name="bubble_dictate">Speak with Yappr</string>
+
+    <!-- The tile and its notes (YapprTileService.kt, NoteService.kt). -->
+    <string name="tile_name">Yappr note</string>
+    <string name="tile_idle">Tap to speak</string>
+    <string name="tile_recording">Tap to stop</string>
+    <string name="tile_writing">Writing</string>
+    <string name="note_channel_listening">While a note is recorded</string>
+    <string name="note_channel_listening_about">Shows that Yappr listens, and has the buttons to stop. The tile doesn’t record without it.</string>
+    <string name="note_channel_done">Finished notes</string>
+    <string name="note_listening">Listening to your note</string>
+    <string name="note_writing">Writing your note</string>
+    <string name="note_done">Done</string>
+    <string name="note_cancel">Throw away</string>
+    <string name="note_waits">Your note waits in the History</string>
 </resources>

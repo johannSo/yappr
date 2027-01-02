@@ -135,6 +135,16 @@ automatic tests.
 - [ ] Sort them under "Transcribe on" in the app's Settings, and turn the first one
       off while you speak. The other one writes all of it.
 - [ ] Take a call while it listens.
+- [ ] Add the tile in the app's Settings, under "A tile for notes". Swipe down in a
+      chat with the keyboard open, tap the tile, speak, and tap it again. The keyboard
+      stays open, the notification shows that it listens, and the note is in the
+      History. Nothing is typed in the chat or on the computer.
+- [ ] Speak a note with the screen off for a minute. All of it is there.
+- [ ] Lock the phone and tap the tile. It asks to unlock before it listens. Lock it
+      while it listens: the tile stops it without.
+- [ ] Get a call or play music while a note is recorded.
+- [ ] Speak a note away from home. It waits in the History, and "Try again" works
+      once you're back.
 - [ ] Leave the phone alone for an hour, then speak straight away.
 
 **Server in a container**

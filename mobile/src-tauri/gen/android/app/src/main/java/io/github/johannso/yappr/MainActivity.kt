@@ -1,14 +1,17 @@
 package io.github.johannso.yappr
 
 import android.Manifest
+import android.app.StatusBarManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
+import android.service.quicksettings.TileService
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowManager
@@ -24,6 +27,9 @@ class MainActivity : TauriActivity() {
   /** Set when the keyboard sent the user here to finish setting it up. */
   @Volatile private var setupRequested = false
   @Volatile private var keyboardRequested = false
+  @Volatile private var tileRequested = false
+  /** An entry's number, or [LIST] for all of them. */
+  @Volatile private var historyRequested = NONE
   private var permissionAskedAt = 0L
   private lateinit var dictation: Dictation
   private var page: WebView? = null
@@ -61,12 +67,18 @@ class MainActivity : TauriActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     remember(intent)
+    // If they are on the screen already, nothing else tells them.
+    tell("asked", true)
   }
 
-  /** What the keyboard or the bubble sent someone here for. */
+  /** What the keyboard, the bubble or the tile sent someone here for. */
   private fun remember(intent: Intent) {
     if (intent.getBooleanExtra(EXTRA_SETUP, false)) setupRequested = true
     if (intent.getBooleanExtra(EXTRA_KEYBOARD, false)) keyboardRequested = true
+    if (intent.getBooleanExtra(EXTRA_TILE, false)) tileRequested = true
+    // Whoever holds the tile looks for the notes.
+    if (intent.action == TileService.ACTION_QS_TILE_PREFERENCES) historyRequested = LIST
+    if (intent.hasExtra(EXTRA_ENTRY)) historyRequested = intent.getLongExtra(EXTRA_ENTRY, LIST)
   }
 
   override fun onWebViewCreate(webView: WebView) {
@@ -79,6 +91,7 @@ class MainActivity : TauriActivity() {
   override fun onStart() {
     super.onStart()
     dictation.open()
+    NoteService.forgetResult(this)
   }
 
   /** Nobody speaks to an app that isn't there. What was said still counts. */
@@ -218,6 +231,9 @@ class MainActivity : TauriActivity() {
         .put("keyboardEnabled", enabled)
         .put("keyboardSelected", enabled && current?.startsWith("$packageName/") == true)
         .put("bubbleEnabled", bubbleEnabled())
+        .put("notifications", NoteService.canBeSeen(this@MainActivity))
+        .put("tileAdded", YapprTileService.added(this@MainActivity))
+        .put("tileOffered", Build.VERSION.SDK_INT >= 33)
         .toString()
     }
 
@@ -237,11 +253,36 @@ class MainActivity : TauriActivity() {
       return requested
     }
 
-    /** Asks for "microphone" or "localNetwork". */
+    /** The same for how a note can't be recorded yet. */
+    @JavascriptInterface
+    fun takeTileRequest(): Boolean {
+      val requested = tileRequested
+      tileRequested = false
+      return requested
+    }
+
+    /** The same for the history: an entry's number, 0 for the list, or -1. */
+    @JavascriptInterface
+    fun takeHistoryRequest(): Long {
+      val requested = historyRequested
+      historyRequested = NONE
+      return requested
+    }
+
+    /** Asks for "microphone", "localNetwork" or "notifications". */
     @JavascriptInterface
     fun requestPermission(which: String) {
-      val permission = if (which == "microphone") Manifest.permission.RECORD_AUDIO else LOCAL_NETWORK
+      val permission = when (which) {
+        "microphone" -> Manifest.permission.RECORD_AUDIO
+        "notifications" -> NOTIFICATIONS
+        else -> LOCAL_NETWORK
+      }
       runOnUiThread {
+        // Turned off in the settings, or older than the question.
+        if (permission == NOTIFICATIONS && (Build.VERSION.SDK_INT < 33 || granted(permission))) {
+          startActivity(NoteService.settings(this@MainActivity))
+          return@runOnUiThread
+        }
         permissionAskedAt = SystemClock.elapsedRealtime()
         requestPermissions(arrayOf(permission), REQUEST_FROM_SETUP)
       }
@@ -258,6 +299,20 @@ class MainActivity : TauriActivity() {
       if (keyboardOffered == on) return false
       keyboardOffered = on
       return true
+    }
+
+    /** Asks Android to put the tile into Quick Settings. */
+    @JavascriptInterface
+    fun addTile() {
+      if (Build.VERSION.SDK_INT < 33) return
+      runOnUiThread {
+        getSystemService(StatusBarManager::class.java).requestAddTileService(
+          ComponentName(this@MainActivity, YapprTileService::class.java),
+          getString(R.string.tile_name),
+          Icon.createWithResource(this@MainActivity, R.drawable.ic_keyboard_mic),
+          mainExecutor,
+        ) {}
+      }
     }
 
     /** Opens the system's list of keyboards, where Yappr's is turned on. */
@@ -302,6 +357,11 @@ class MainActivity : TauriActivity() {
   companion object {
     const val EXTRA_SETUP = "setup"
     const val EXTRA_KEYBOARD = "keyboard"
+    const val EXTRA_TILE = "tile"
+    const val EXTRA_ENTRY = "entry"
+    private const val NONE = -1L
+    private const val LIST = 0L
+    private const val NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS"
     private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
     private const val REQUEST_AT_LAUNCH = 4701
     private const val REQUEST_FROM_SETUP = 4702

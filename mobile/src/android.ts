@@ -10,6 +10,11 @@ export interface Status {
   keyboardEnabled: boolean;
   keyboardSelected: boolean;
   bubbleEnabled: boolean;
+  /** Whether Android would show that a note is being recorded. */
+  notifications: boolean;
+  tileAdded: boolean;
+  /** Whether this Android lets the app offer the tile. */
+  tileOffered: boolean;
 }
 
 /** What Yappr adds to other apps. */
@@ -20,7 +25,13 @@ interface SetupBridge {
   status(): string;
   takeSetupRequest(): boolean;
   takeKeyboardRequest(): boolean;
-  requestPermission(which: "microphone" | "localNetwork"): void;
+  takeTileRequest(): boolean;
+  /** An entry's id, 0 for all of them, or -1 if nobody asked. */
+  takeHistoryRequest(): number;
+  requestPermission(
+    which: "microphone" | "localNetwork" | "notifications",
+  ): void;
+  addTile(): void;
   turn(which: Part, on: boolean): boolean;
   openKeyboardSettings(): void;
   openBubbleSettings(): void;
@@ -58,6 +69,9 @@ const NOTHING: Status = {
   keyboardEnabled: false,
   keyboardSelected: false,
   bubbleEnabled: false,
+  notifications: false,
+  tileAdded: false,
+  tileOffered: false,
 };
 
 const read = (): Status => {

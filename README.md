@@ -416,6 +416,13 @@ them on:
 Each has a switch in the app's Settings to turn it off. The keyboard also turns
 back on there. For the bubble, Android asks you to allow it again.
 
+**A note from any app** goes into the phone's History and is never typed
+anywhere. In the app's Settings, open "A tile for notes" and add the tile to
+Quick Settings. Swipe down from the top in any app, tap the tile, speak, and tap it
+again. A notification shows that Yappr listens and can also stop the note or throw
+it away. Hold the tile to see your notes. While the phone is locked, it has to be
+unlocked before the tile listens, but not to stop.
+
 **The keyboard** knows English and German, also mixed. It suggests words and emoji,
 corrects slips when you press space, and writes words you glide over the letters.
 The next word can still correct the one before: "ill" becomes "I'll" once you write

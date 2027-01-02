@@ -221,6 +221,46 @@ fn without_the_computer_the_recording_waits_and_can_be_tried_again() {
 }
 
 #[test]
+fn a_note_from_the_tile_is_only_in_the_phones_history() {
+    let mut desktop = desktop();
+    let pocket = Pocket::new(&desktop);
+    pocket.pair(&desktop);
+    desktop.run(&["clients", "typing", "Pixel", "on"]);
+    pocket.until_typing(Typing::Allowed);
+    let note = || {
+        let id = pocket.phone.start(Place::Tile, To::History, false).unwrap();
+        pocket.speak(id, 1.);
+        pocket.phone.stop(id);
+        id
+    };
+    let id = note();
+    pocket.event("the note", |e| match e {
+        Event::Saved { id: i, .. } => (*i == id).then_some(()),
+        _ => None,
+    });
+    assert_eq!(pocket.phone.history()[0].text.as_deref(), Some(WORDS));
+
+    desktop.kill();
+    pocket.until_link(State::Off);
+    let id = note();
+    pocket.event("the problem", |e| match e {
+        Event::Failed { id: i, .. } => (*i == id).then_some(()),
+        _ => None,
+    });
+    assert_eq!(pocket.recordings(), 1);
+    desktop.start();
+    pocket.phone.reconnect();
+    pocket.until_link(State::Connected);
+    pocket.phone.again(id).unwrap();
+    until("the text", 20., || {
+        (pocket.phone.history()[0].text.as_deref() == Some(WORDS)).then_some(())
+    });
+    assert_eq!((pocket.recordings(), pocket.phone.history().len()), (0, 2));
+    assert_eq!((desktop.typed(), desktop.history().len()), ("".into(), 0));
+    assert!(!desktop.log().contains("Words from"));
+}
+
+#[test]
 fn one_of_two_computers_types_and_the_other_helps_out() {
     let mut desktop = desktop();
     // This one can only type: it has no model.
