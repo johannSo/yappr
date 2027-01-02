@@ -123,6 +123,53 @@ They are in the git history before 1.0. `data/` is untouched.
   music to be back.
 - If a browser speaks for itself, its Plasma helper isn't told as well.
 
+## Live text
+
+- **The finished text always comes from the whole recording,** exactly as without
+  live text, and only that is checked against the vocabulary, inserted and saved.
+  Parakeet Unified got 5 to 8 % of the words wrong that way, and 10 % while writing
+  along. With Nemotron Streaming both were about the same, but one rule for all
+  models is easier to rely on.
+- **It's on at first.** It does nothing with a model that can't write along. With
+  one that can, a laptop with four cores from 2019 keeps up easily, on the
+  processor and on its small graphics card. In whole dictations the finished text
+  came 0.03 seconds later. At worst it's as long as the engine still needs for the
+  piece it has begun, which was never more than 0.9 seconds.
+- **Everything else goes first.** Live text is the least important thing the one
+  engine does, except for measuring. When a dictation is over, another one waits,
+  or a paired computer or "Try again" needs the engine, it's stopped and goes on
+  afterwards. The engine first finishes the piece of speech it has begun, which is
+  less than a second of work. After more than 5 seconds of waiting, live text
+  leaves out what was said meanwhile and shows "…".
+- **If it's more than 3 seconds behind** and doesn't catch up within 5, or works
+  on one piece for 5 seconds, it goes away without a word. The same if the engine
+  is busy for more than 90 % of the time, because then whoever lets go of the key
+  waits for it. After two dictations in a row like that, or if it fails twice,
+  this model isn't asked again until Yappr restarts. An engine that doesn't stop
+  within 30 seconds is stuck and replaced. The recording doesn't depend on any of
+  it.
+- **Unfinished words are only in memory** and only on the pill. They aren't in the
+  log, not even in a report of an error, and `yappr status` doesn't show them.
+- **Parakeet Unified and its relatives look back 1.6 seconds instead of 5.6.**
+  They read all of that again for every second of speech. On the laptop's graphics
+  card that took longer than speaking, and the finished text came 1.3 seconds
+  later. Live text got no worse in short dictations. In one of 80 seconds, 10 % of
+  the words were wrong instead of 4 %, which is fine for words that are only shown.
+- **Nothing is heard before someone speaks.** The detector for silence waits for
+  the first word, because models make something up when nobody says anything. They
+  get 0.8 seconds before it: with 0.4, "Die Mitglieder" came out in Cyrillic.
+- **Models get slower or forget** when a stream is long, if they have a limit.
+  They begin anew in a pause after 20 seconds, or after 40 without one.
+- **The last word and what the model may still change are grey.** Models promise
+  words and change them anyway, mostly a comma or a capital. That is taken over,
+  but a word that sounds different is grey again.
+- **Two lines that fill up,** and a full one moves up. The pill keeps its size and
+  place, so nothing jumps with every word. The upper line never comes back down.
+- **Only with the model of this computer.** Another computer would have to send
+  unfinished words over the network, which older versions don't know, and spend
+  its one engine on someone who is still speaking. The phone and GNOME, which has
+  no pill, don't have it either.
+
 ## GNOME
 
 - **Text goes into the focused field through AT-SPI first,** then by pasting with

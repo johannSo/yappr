@@ -171,6 +171,16 @@ If your bar has a tray, Yappr's icon there turns into an ear while you speak and
 into a brain until the text is there. A click on it opens the window. GNOME has no
 tray of its own, so it needs an extension such as AppIndicator Support.
 
+**Live text.** With a model that can write along, the pill also shows what you
+have said so far. Words in grey may still change. It's only for looking at: when
+you let go, Yappr transcribes the whole recording as always, and only that text
+is inserted. The Models page says "live text" next to the models that can do it,
+and searching for "live text" finds them. For German and other languages, take
+Nemotron Streaming 3.5. If your computer is too slow for it, the words go away
+and the dictation carries on. It works on the computer that does its own
+transcribing, not with a second computer, on the phone or on GNOME, and you can
+turn it off in Settings.
+
 If something goes wrong on the way to the text, the recording is in your History
 with "Try again". If Yappr or the computer is shut down while you speak, it's
 there after the next start.

@@ -247,6 +247,10 @@ impl SmallDisplay {
         }
     }
 
+    pub fn width(pitch: f32) -> f32 {
+        dots::SMALL_WIDTH as f32 * pitch
+    }
+
     pub fn show(&mut self, state: Small, cx: &mut Context<Self>) {
         if self.state != state {
             self.state = state;

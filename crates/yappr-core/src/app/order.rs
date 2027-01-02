@@ -90,7 +90,18 @@ impl Hub {
             self.say_who(who);
             self.request(id, &job);
         }
+        let speaking = !job.recording.is_finished();
+        let spoken = job.spoken.clone();
         self.jobs.insert(id, job);
+        match next {
+            Some(Who::Here) => self.write_along(id),
+            // Only this computer writes along.
+            Some(Who::Computer(_)) if speaking && self.live == Some(id) => {
+                spoken.cancel();
+                self.show_live(None);
+            }
+            _ => {}
+        }
         next.is_some()
     }
 

@@ -171,6 +171,12 @@ impl Theme {
         if self.dark { self.canvas } else { self.ink }
     }
 
+    /// Words in the overlay that may still change. Solid, because gpui lays a
+    /// highlight over the colour of the text and nothing would be seen of it.
+    pub fn on_pill_open(&self) -> Hsla {
+        self.pill.blend(self.on_pill.opacity(0.6))
+    }
+
     /// The other one of a pair of circles.
     pub fn cream(&self) -> Hsla {
         if self.dark { self.ink } else { self.on_pill }
@@ -456,6 +462,7 @@ mod tests {
                 ),
                 ("percent", t.accent_ink, clear, t.raised),
                 ("toast", t.on_pill, t.on_pill_soft, t.pill),
+                ("open words", t.on_pill_open(), clear, t.pill),
             ];
             for (name, text, soft, below) in pairs {
                 let contrast = contrast(text, soft, below);

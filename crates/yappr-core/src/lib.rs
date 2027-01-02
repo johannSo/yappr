@@ -15,6 +15,7 @@ pub mod history;
 pub mod insert;
 pub mod ipc;
 mod keeper;
+pub mod live;
 pub mod machine;
 pub mod media;
 pub mod net;

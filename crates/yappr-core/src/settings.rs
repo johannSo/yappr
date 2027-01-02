@@ -47,6 +47,8 @@ pub struct Dictation {
     pub script: Option<String>,
     pub keep_history: bool,
     pub overlay: bool,
+    /// Show in it what is being said, with models that can write along.
+    pub live_text: bool,
     /// Pause music and videos during a recording.
     pub pause_media: bool,
     pub max_seconds: u32,
@@ -217,6 +219,7 @@ impl Default for Dictation {
             script: None,
             keep_history: true,
             overlay: true,
+            live_text: true,
             pause_media: false,
             max_seconds: 300,
             unload_model_after_seconds: 600,
@@ -504,6 +507,18 @@ to = "GUI"
         let (settings, origin) = load(&paths).unwrap();
         assert_eq!((settings, origin), (Settings::default(), Origin::New));
         assert!(paths.settings().exists());
+    }
+
+    #[test]
+    fn live_text_is_on_until_someone_turns_it_off() {
+        assert!(Settings::default().dictation.live_text);
+        let before = Settings::parse("[dictation]\noverlay = true\n").unwrap();
+        assert!(
+            before.dictation.live_text,
+            "settings from before it existed"
+        );
+        let off = Settings::parse("[dictation]\nlive_text = false\n").unwrap();
+        assert!(!off.dictation.live_text);
     }
 
     #[test]

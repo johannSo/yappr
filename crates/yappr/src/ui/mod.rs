@@ -9,6 +9,7 @@ mod grades;
 mod handy;
 mod history;
 mod inserting;
+mod live_text;
 mod main_window;
 mod menu;
 mod models;

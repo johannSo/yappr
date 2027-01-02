@@ -22,6 +22,13 @@ automatic tests.
 - [ ] With a tray in the bar, the ghost is there. It turns into an ear while you
       speak, into a brain until the text is there, and back. Restart the bar: the
       icon comes back. A click on it opens the window.
+- [ ] With a model that says "live text", speak a few long sentences. The words
+      appear in the pill, the newest are always there, and you can go on typing and
+      clicking below it. Only the finished text arrives, once.
+- [ ] Do the same on a screen with another scale, with a second screen, and over a
+      full-screen app.
+- [ ] While live text is showing, press "Try again" on an older dictation. Its text
+      comes at once, and the live text goes on.
 - [ ] Unplug a USB microphone while speaking. What you said before arrives.
 - [ ] Restart the computer while speaking, and run `pkill -9 yappr` while speaking.
       Each time the recording is in the History afterwards, and "Try again" works.

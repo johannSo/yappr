@@ -1,7 +1,14 @@
 //! The one place on this computer where transcribing happens. Dictations made
 //! here and those of paired computers wait in the same line.
 
-use crate::engine::{CancelToken, EngineError, Processor};
+mod live;
+
+pub use live::{Follow, Tell};
+
+use crate::{
+    engine::{CancelToken, EngineError, Processor},
+    live::Ear,
+};
 use std::{
     collections::{HashMap, VecDeque},
     panic::{AssertUnwindSafe, catch_unwind},
@@ -23,6 +30,17 @@ pub trait Engine: Send {
         languages: &[String],
         cancel: &CancelToken,
     ) -> Result<Option<String>, EngineError>;
+    /// Writes along for as long as `ear` has more speech. Returns right away
+    /// if `model` can't do that.
+    fn follow(
+        &mut self,
+        model: &str,
+        languages: &[String],
+        ear: &mut dyn Ear,
+    ) -> Result<(), EngineError> {
+        let _ = (model, languages, ear);
+        Ok(())
+    }
     fn unload(&mut self);
     /// Finds out how fast `model` is here, unless that is known.
     fn measure(&mut self, model: &str, cancel: &CancelToken) -> Result<(), EngineError>;
@@ -138,6 +156,13 @@ struct State {
     /// more to say, should it ever come back.
     stuck: usize,
     patience: Duration,
+    /// Live text that waits for the engine, and live text it works on.
+    following: Option<live::Following>,
+    feeding: Option<live::Feeding>,
+    /// How often in a row live text didn't work out with a model.
+    unfit: HashMap<String, u32>,
+    too_long: Duration,
+    stopping: Duration,
 }
 
 impl State {
@@ -169,6 +194,8 @@ impl Worker {
                 model,
                 idle,
                 patience: PATIENCE,
+                too_long: live::TOO_LONG,
+                stopping: live::STOPPING,
                 ..Default::default()
             }),
             wake: Condvar::new(),
@@ -207,6 +234,7 @@ impl Worker {
             if let Some(measuring) = &state.measuring {
                 measuring.cancel();
             }
+            state.interrupt_live();
             state.jobs.push_back(job);
             drop(state);
             self.0.wake.notify_all();
@@ -228,15 +256,20 @@ impl Worker {
 
     pub fn use_model(&self, model: Option<String>) {
         let mut left = VecDeque::new();
+        let mut live = None;
         self.change(|s| {
             if s.model != model {
                 s.model = model;
                 s.unload = true;
+                live = s.end_live();
             }
             if s.model.is_none() {
                 left = std::mem::take(&mut s.jobs);
             }
         });
+        if let Some(tell) = live {
+            tell(None);
+        }
         // Nobody would ever come for them.
         for job in left {
             (job.answer)(Err(Problem::NoModel));
@@ -255,7 +288,14 @@ impl Worker {
 
     /// Frees the model's file and memory before it is deleted.
     pub fn release(&self) {
-        self.change(|s| s.unload = true);
+        let mut live = None;
+        self.change(|s| {
+            s.unload = true;
+            live = s.end_live();
+        });
+        if let Some(tell) = live {
+            tell(None);
+        }
     }
 
     /// Whether anything is being transcribed or waits for it.
@@ -266,7 +306,10 @@ impl Worker {
     }
 
     pub fn quit(&self) {
-        self.change(|s| s.quit = true);
+        self.change(|s| {
+            s.quit = true;
+            s.interrupt_live();
+        });
     }
 }
 
@@ -295,6 +338,7 @@ struct Speech {
 enum Task {
     Job(Speech, String),
     Load(String),
+    Follow(Box<live::Following>, String, CancelToken),
     Measure(String, CancelToken),
     Unload,
     Quit,
@@ -329,6 +373,23 @@ fn next(shared: &Shared, number: usize, loaded: bool) -> Task {
             }
             if std::mem::take(&mut state.prepare) {
                 break Task::Load(model);
+            }
+            if let Some(following) = state.following.take() {
+                match following.may_begin(&state, &model) {
+                    Ok(()) => {
+                        let feeding = following.feeding(&model);
+                        let pause = feeding.pause.clone();
+                        state.feeding = Some(feeding);
+                        break Task::Follow(Box::new(following), model, pause);
+                    }
+                    Err(None) => {}
+                    Err(Some(tell)) => {
+                        drop(state);
+                        tell(None);
+                        state = shared.lock();
+                    }
+                }
+                continue;
             }
         }
         if let Some(model) = state.measure.pop_front() {
@@ -367,7 +428,19 @@ fn next(shared: &Shared, number: usize, loaded: bool) -> Task {
 fn watch(shared: &Arc<Shared>, mut engines: Engines) {
     let mut state = shared.lock();
     while !state.quit {
+        let late = state.feeding.as_ref().and_then(|f| f.until);
+        if late.is_some_and(|t| t <= Instant::now()) {
+            let tell = state.give_up_live();
+            drop(state);
+            log::info!("live text takes too long here");
+            if let Some(tell) = tell {
+                tell(None);
+            }
+            state = shared.lock();
+            continue;
+        }
         let until = state.running.as_ref().map(|r| r.until);
+        let until = until.into_iter().chain(late).min();
         let left = until.map(|t| t.saturating_duration_since(Instant::now()));
         state = match left {
             None => shared
@@ -386,9 +459,13 @@ fn watch(shared: &Arc<Shared>, mut engines: Engines) {
                 let number = state.stuck;
                 let running = state.running.take();
                 state.measuring = None;
+                let live = state.stuck_live();
                 drop(state);
                 log::error!("the engine is stuck; starting another one");
                 work(shared.clone(), engines(number), number);
+                if let Some(tell) = live {
+                    tell(None);
+                }
                 if let Some((answer, cancel)) = running.and_then(|r| r.waiting) {
                     cancel.cancel();
                     answer(Err(Problem::Failed));
@@ -456,6 +533,15 @@ fn run(shared: &Shared, mut engine: Box<dyn Engine>, number: usize) {
                 // The dictation itself will report it.
                 Err(e) => log::warn!("{model} can't be loaded: {e}"),
             },
+            Task::Follow(following, model, pause) => {
+                loaded = true;
+                log::debug!("live text begins");
+                let languages = following.languages();
+                let mut reader =
+                    live::Reader::new(shared, number, model.clone(), pause, *following);
+                let result = guarded(&mut engine, |e| e.follow(&model, &languages, &mut reader));
+                reader.end(result);
+            }
             Task::Measure(model, cancel) => {
                 loaded = true;
                 match guarded(&mut engine, |e| e.measure(&model, &cancel)) {
@@ -483,6 +569,7 @@ fn run(shared: &Shared, mut engine: Box<dyn Engine>, number: usize) {
 /// Engines that don't need a model, for tests of everything around them.
 pub mod fake {
     use super::*;
+    use crate::live::Words;
 
     /// Answers with a fixed text, after a while.
     #[derive(Clone)]
@@ -543,6 +630,27 @@ pub mod fake {
             }
             let silent = pcm.iter().all(|s| s.abs() < 0.001);
             Ok((!silent).then(|| self.text.clone()))
+        }
+        fn follow(
+            &mut self,
+            model: &str,
+            _: &[String],
+            ear: &mut dyn Ear,
+        ) -> Result<(), EngineError> {
+            self.note(format!("follow {model}"));
+            let mut heard = 0;
+            while let Some(pcm) = ear.listen() {
+                heard += pcm.len();
+                // About as fast as people speak.
+                let words = (crate::audio::seconds(heard) * 2.5) as usize;
+                let so_far = |words| {
+                    let words = self.text.split(' ').take(words);
+                    words.collect::<Vec<_>>().join(" ")
+                };
+                let settled = so_far(words.saturating_sub(2));
+                ear.heard(Words::new(&settled, &so_far(words)));
+            }
+            Ok(())
         }
         fn unload(&mut self) {
             self.note("unload".into());

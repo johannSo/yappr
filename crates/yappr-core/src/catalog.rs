@@ -54,6 +54,9 @@ pub struct Model {
 pub struct Capabilities {
     #[serde(default)]
     pub language_detection: bool,
+    /// Can write along while someone speaks.
+    #[serde(default)]
+    pub streaming: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -223,11 +226,13 @@ impl Model {
         matches!(self.plan(spoken), LanguagePlan::Detector(_))
     }
 
-    /// Whether `search` is in the name or one of the languages.
+    /// Whether `search` is in the name or one of the languages. "Live text"
+    /// finds the models that can do it.
     pub fn matches(&self, search: &str) -> bool {
         let search = search.trim().to_lowercase();
         search.split_whitespace().all(|word| {
             self.name.to_lowercase().contains(word)
+                || (self.capabilities.streaming && ["live", "text"].contains(&word))
                 || self
                     .languages
                     .iter()
@@ -314,6 +319,26 @@ mod tests {
             m.plan(&langs(&["pt-PT"])),
             LanguagePlan::Fixed("pt-PT".into())
         );
+    }
+
+    /// Live text only works with those that never need it.
+    #[test]
+    fn models_with_live_text_do_without_the_detector() {
+        let live: Vec<_> = catalog()
+            .speech_models()
+            .filter(|m| m.capabilities.streaming)
+            .collect();
+        assert!(live.iter().any(|m| m.code_for("en").is_some()));
+        assert!(live.iter().any(|m| m.code_for("de").is_some()));
+        for m in catalog().speech_models() {
+            assert_eq!(m.matches("live text"), m.capabilities.streaming, "{}", m.id);
+        }
+        for m in live {
+            for languages in [&[][..], &["en"], &["de", "en"], &["ja", "de"]] {
+                let plan = m.plan(&langs(languages));
+                assert!(!matches!(plan, LanguagePlan::Detector(_)), "{}", m.id);
+            }
+        }
     }
 
     #[test]

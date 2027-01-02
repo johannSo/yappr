@@ -162,6 +162,19 @@ impl Computer {
         self
     }
 
+    /// One that writes along while someone speaks.
+    pub fn with_live_model(self) -> Self {
+        let model = catalog().get("moonshine-streaming-tiny").unwrap();
+        let models = self.paths().models();
+        fs::create_dir_all(&models).unwrap();
+        let file = fs::File::create(models.join(&model.file().filename)).unwrap();
+        file.set_len(model.file().size).unwrap();
+        let file = self.paths().settings();
+        let before = fs::read_to_string(&file).unwrap();
+        fs::write(file, before.replace(MODEL, &model.id)).unwrap();
+        self
+    }
+
     /// The real speech engine.
     pub fn with_real_engine(mut self) -> Self {
         self.env.retain(|(k, _)| k != "YAPPR_TEST_ENGINE");

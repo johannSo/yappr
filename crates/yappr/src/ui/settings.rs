@@ -1,6 +1,7 @@
 //! Settings and the pages below it.
 
 use super::{
+    live_text,
     main_window::{Main, Page},
     menu::{Choice, Item, act},
     parts::{self, Face, Fit, Icon, Look, button, face, heading, icon, text},
@@ -247,28 +248,44 @@ impl Main {
             .child(parts::section("Text", None, t))
             .child(group(text_rows))
             .child(parts::section("App", None, t))
-            .child(group(vec![
-                self.switch_row(
-                    "overlay",
-                    overlay,
-                    about_overlay,
-                    s.dictation.overlay,
-                    t,
-                    cx,
-                    |this, on, _, _| this.change(move |s| s.dictation.overlay = on),
-                )
-                .into_any_element(),
-                self.switch_row(
-                    "autostart",
-                    "Start when I log in",
-                    format!("So {key} always works"),
-                    v.autostart,
-                    t,
-                    cx,
-                    |this, on, _, _| this.core.act(Do::Autostart(on)),
-                )
-                .into_any_element(),
-            ]));
+            .child(group(
+                [
+                    Some(self.switch_row(
+                        "overlay",
+                        overlay,
+                        about_overlay,
+                        s.dictation.overlay,
+                        t,
+                        cx,
+                        |this, on, _, _| this.change(move |s| s.dictation.overlay = on),
+                    )),
+                    // Without the bubble there is no place for it.
+                    (v.gnome.is_none() && s.dictation.overlay).then(|| {
+                        self.switch_row(
+                            "live-text",
+                            "Live text",
+                            live_text::about(&v),
+                            s.dictation.live_text,
+                            t,
+                            cx,
+                            |this, on, _, _| this.change(move |s| s.dictation.live_text = on),
+                        )
+                    }),
+                    Some(self.switch_row(
+                        "autostart",
+                        "Start when I log in",
+                        format!("So {key} always works"),
+                        v.autostart,
+                        t,
+                        cx,
+                        |this, on, _, _| this.core.act(Do::Autostart(on)),
+                    )),
+                ]
+                .into_iter()
+                .flatten()
+                .map(IntoElement::into_any_element)
+                .collect(),
+            ));
         let handy = self.handy_rows(t, cx);
         let body = body.when(!handy.is_empty(), |body| {
             body.child(parts::section("Handy", None, t))

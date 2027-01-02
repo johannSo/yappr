@@ -35,6 +35,23 @@ fn speaking_types_the_words() {
     assert!(c.refuse(&["start"]).contains("isn't running"));
 }
 
+/// The engine writes along, but only the whole text ever leaves the program.
+#[test]
+fn unfinished_words_stay_in_the_program() {
+    let mut c = Computer::new("laptop").with_live_model();
+    c.set("YAPPR_TEST_ENGINE", "Ask not what your country. ");
+    c.start().dictate(2.5);
+    c.until_typed("Ask not what your country.");
+    assert!(c.log().contains("live text begins"), "{}", c.log());
+    assert_eq!(c.history().len(), 1);
+    for file in c.files_with("Ask not") {
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        let known = name == "typed.txt" || name.starts_with("yappr.db");
+        assert!(known, "{name}");
+    }
+    assert!(!c.log().contains("Ask"), "words never go into the log");
+}
+
 #[test]
 fn a_script_of_your_own_gets_the_words() {
     let mut c = Computer::new("laptop").with_model();

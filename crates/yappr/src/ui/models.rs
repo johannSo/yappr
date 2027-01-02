@@ -62,13 +62,18 @@ impl ModelsPage {
     }
 }
 
-/// "100 languages, 886 MB"
+/// "100 languages, 886 MB", and whether words appear while someone speaks.
 pub fn facts(model: &Model) -> String {
     let languages = match model.languages.as_slice() {
         [one] => languages::name(one),
         _ => format!("{} languages", model.language_count()),
     };
-    format!("{languages}, {}", size(model.file().size))
+    let live = if model.capabilities.streaming {
+        ", live text"
+    } else {
+        ""
+    };
+    format!("{languages}, {}{live}", size(model.file().size))
 }
 
 /// A model's name, which takes a second line rather than run into the grades.

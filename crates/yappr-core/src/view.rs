@@ -5,6 +5,7 @@ pub use crate::dictation::Phase;
 use crate::{
     catalog::catalog,
     gnome,
+    live::Words,
     net::{
         client::{self, Link},
         protocol::{About, Download, Kind, UpdateProblem},
@@ -155,6 +156,8 @@ pub struct View {
     pub show: u64,
     /// The last text spoken while trying out, in the setup.
     pub tried: Option<String>,
+    /// What is being said right now, as far as it was understood.
+    pub live: Option<Words>,
     pub autostart: bool,
     /// The old Yappr is still running and in the way.
     pub old_app: bool,
@@ -276,6 +279,14 @@ impl View {
             .model
             .as_ref()
             .is_some_and(|m| self.installed.contains(m))
+    }
+
+    /// Whether the model on this computer can write along while someone
+    /// speaks.
+    pub fn can_write_along(&self) -> bool {
+        let model = self.settings.model.as_ref();
+        let model = model.filter(|_| self.works_alone());
+        model.is_some_and(|m| catalog().get(m).is_some_and(|m| m.capabilities.streaming))
     }
 
     pub fn download(&self, model: &str) -> Option<&Download> {
