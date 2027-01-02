@@ -8,6 +8,7 @@ use std::{
 };
 use yappr_core::{
     app::{App, Do, Parts},
+    clean_up,
     handy::Places,
     insert::{Inserter, Outcome, Way},
     ipc::{self, Command as Key, Listener},
@@ -94,6 +95,7 @@ fn turning_it_off_or_losing_the_desktop_brings_the_music_back_at_once() {
         inserter: Box::new(Nowhere),
         players: Box::new(music.clone()),
         engine: Some(always(Fixed::new("Words.", Duration::ZERO))),
+        clean_up: Box::new(clean_up::Helper::new("no-helper".into())),
         model_host: "http://127.0.0.1:9".into(),
         updater: None,
         reach: Reach::default(),

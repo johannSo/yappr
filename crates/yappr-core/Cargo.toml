@@ -49,6 +49,10 @@ zbus = { version = "6.3", default-features = false, features = ["default-rt", "s
 # The GNOME code uses the older one, which the window brings along as well.
 zbus5 = { package = "zbus", version = "5.19", default-features = false, features = ["async-io"] }
 
+[build-dependencies]
+# Others need it already. It builds what runs the clean-up model.
+cc = "1"
+
 [dev-dependencies]
 yappr-link = { path = "../yappr-link", features = ["testing"] }
 

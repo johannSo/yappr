@@ -325,6 +325,7 @@ mod tests {
             autostart: false,
             old_app: false,
             gnome: None,
+            clean_up: Default::default(),
             updates: Default::default(),
             handy: Default::default(),
             quitting: false,

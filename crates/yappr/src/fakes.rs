@@ -7,6 +7,8 @@
 //!   the same with `.locked` at the end.
 //! - `YAPPR_TEST_ENGINE=words` always understands the same words, after
 //!   `YAPPR_TEST_ENGINE_SECONDS`.
+//! - `YAPPR_TEST_CLEAN_UP=program` starts this program instead of the helper
+//!   with the clean-up model.
 //! - `YAPPR_TEST_PLAYERS=folder` has a file for each music player instead of
 //!   asking the desktop. The last line says what it does: `playing`, `paused`,
 //!   `stopped`, or `stuck` if it doesn't answer. Yappr adds a line for
@@ -20,6 +22,7 @@
 use std::{env, fs, io::Write, path::PathBuf, time::Duration};
 use yappr_core::{
     app::Parts,
+    clean_up,
     download::MODEL_HOST,
     gnome::memory::Memory,
     handy::Places,
@@ -192,6 +195,11 @@ pub fn parts(paths: Paths) -> Parts {
     let engine = env::var("YAPPR_TEST_ENGINE")
         .ok()
         .map(|words| always(Fixed::new(&words, takes)));
+    // This program is the helper as well, see `cli.rs`.
+    let helper = env::var_os("YAPPR_TEST_CLEAN_UP")
+        .map(PathBuf::from)
+        .or_else(|| env::current_exe().ok())
+        .unwrap_or_else(|| "yappr".into());
     let mut about = about_this_computer();
     if let Ok(name) = env::var("YAPPR_TEST_NAME") {
         about.kind = if name.contains("laptop") {
@@ -209,6 +217,7 @@ pub fn parts(paths: Paths) -> Parts {
         inserter,
         players,
         engine,
+        clean_up: Box::new(clean_up::Helper::new(helper)),
         model_host: model_host(),
         handy: Places::from_env(),
         updater,

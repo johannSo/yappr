@@ -17,6 +17,7 @@ use std::{
 use tokio::sync::watch;
 use yappr_core::{
     app::{App, Do, Parts},
+    clean_up,
     engine::{CancelToken, EngineError},
     handy::Places,
     history::Entry,
@@ -337,6 +338,7 @@ impl Laptop {
             inserter: Box::new(Cursor(tx)),
             players: Box::new(Nothing),
             engine: Some(always(Own(model == Model::Works))),
+            clean_up: Box::new(clean_up::Helper::new("no-helper".into())),
             model_host: "http://127.0.0.1:1".into(),
             updater: None,
             handy: Places::from_env(),

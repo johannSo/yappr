@@ -9127,6 +9127,7 @@ version = "1.4.0"
 dependencies = [
  "anyhow",
  "async-io",
+ "cc",
  "flate2",
  "futures-util",
  "handy-recorder",

@@ -7,8 +7,6 @@ lists what the old app could do that this one can't.
 
 Left out on purpose for now:
 
-- AI clean-up with S1-mini, and the check that compared its answer with the
-  original. Only the part that removes a phrase repeated over and over is left.
 - "Pause dictation". It was in the menu of the old tray icon, and the new one has
   no menu. Closing the window leaves Yappr running; "Quit" is in Settings.
 - The endpoint and plugin for OpenClaw.
@@ -124,6 +122,85 @@ They are in the git history before 1.0. `data/` is untouched.
   not the text, not the other players. Quitting waits half a second for the
   music to be back.
 - If a browser speaks for itself, its Plasma helper isn't told as well.
+
+## Clean-up
+
+- **The model is Utter's Qwen3 1.7B** (`hpal007/utter-dictation-cleanup-GGUF`,
+  Apache 2.0, Q6_K, 1.4 GB), with a short task of our own instead of the one it was
+  trained with: as good in English, better in German, and quicker to read. Seven
+  models did the same 32 English and 32 German sentences with fillers, corrections,
+  numbers, names and wrong grammar. "Good" means that everything that has to be
+  there is, and everything that has to go is gone. On an i7-10510U, with llama.cpp:
+
+  | Model | English | German | Typical sentence |
+  |---|---|---|---|
+  | **Utter 1.7B, our task** | 28 | 29 | 2.2 s |
+  | Utter 1.7B, its own task | 29 | 27 | 2.5 s |
+  | liangyue36's dictation-polish 1.7B | 28 | 28 | 2.8 s |
+  | Herald 1.7B | 25 | 26 | 3.0 s |
+  | S1-mini, for German as well (`de-v3`) | 24 | 24 | 0.5 s |
+  | S1-mini | 25 | 24 | 0.6 s |
+  | liangyue36's dictation-polish 0.6B | 23 | 22 | 1.2 s |
+  | Qwen3.5 0.8B, not trained for it | 17 | 20 | 3.4 s |
+  | Qwen3 1.7B, not trained for it | 10 | 27 | 1.5 s |
+
+- **In Yappr itself** a typical sentence takes 1.1 s on that laptop, nine in ten take
+  less than 1.8 s, and 180 words take 13 to 22 s. The model is loaded in 2 to 5 s and
+  needs 1.6 GB, most of which the system can drop. Of those 64 answers and two long
+  ones, the check used 60 as they were, put a word back in three, and refused three
+  that had left something out.
+- **S1-mini, which the old Yappr had,** is four times as fast, but fixes no grammar,
+  leaves "Ähm" at the start, and made 11 out of "zwölf" and "Sie" out of "du". The
+  models that weren't trained for it answer, translate and write poems. liangyue36's
+  makes lists and leaves out halves of sentences.
+- **The model runs in a process of its own,** which is this program with a hidden
+  command. A crash, a hang or too little memory there costs one text its clean-up
+  and nothing else. It ends with Yappr, and is the first to go if the system runs
+  out of memory.
+- **There is no llama.cpp in here.** It brings another version of ggml than the
+  speech engine, with the same names. `clean_up/qwen.cpp` only knows this one kind of
+  model and runs on the engine's ggml, so the modules for each processor count for
+  it as well, and packages need nothing new.
+- **On the processor only.** The graphics memory belongs to the speech model.
+- **Nobody trusts the answer.** `clean_up/check.rs` compares it with what was said,
+  word by word and each sentence alone. Only fillers, small words, repetitions and
+  what was corrected may go. Only small words and other forms of spoken ones may be
+  new. Numbers count by their value. Names, addresses, who is meant, "not" and
+  questions have to stay. A sentence that fails stays as it was spoken, and the
+  others are still used. When in doubt it refuses, so sometimes a good answer isn't
+  used.
+- **A phrase that a speech model repeats over and over** is still taken out for
+  everyone, with clean-up or without. That is `repetition.rs`, which needs no model.
+- **What looks like an instruction is only text.** The model could still fall for it.
+  Then its answer has other words, and isn't used.
+- **It comes first,** before the vocabulary, and before everything else that changes a
+  text: the model was trained with what speech models write, and what comes later
+  has the last word. The vocabulary also corrects what the model writes.
+- **Who has it:** dictations here, those a paired computer transcribed, "Try again",
+  "Retry", the trial in setup, and what a phone types on this computer. Always on the
+  computer whose user turned it on, and once.
+- **Who doesn't:** a computer that only transcribes for another, or it would happen
+  twice or against the other's wishes. Text that stays on the phone, which has no
+  such setting. An audio file, which is mostly what someone else said. `yappr
+  transcribe`, which leaves out the vocabulary as well, because it shows what a model
+  hears.
+- **Under four words** there is nothing to clean up. Other languages than English and
+  German stay as they are, because the check can't judge them. Long texts go to the
+  model in pieces of whole sentences up to 60 words, never across a line break. A
+  sentence with more than 150 words stays as it was spoken.
+- **5 seconds and 0.2 more per word,** 30 at most, and 15 for a phone, which waits 45
+  seconds including the typing. What is done by then is used, and the rest stays as
+  it was spoken. After two failures in a row the texts go straight to the cursor for
+  10 minutes, so that a slow computer doesn't make everyone wait each time. A model
+  that was only slow to load goes on loading and is there for the second one.
+- **The helper starts when you begin to speak,** so the model is loaded by the time
+  the text comes. It's released together with the speech model, after
+  `unload_model_after_seconds`.
+- **The original in the History** is what would have been inserted without clean-up.
+  It's an extra column that older versions don't mind, so the database keeps its
+  number.
+- **The model isn't on the Models page.** That list is Handy's and is about speech.
+  The file lies in the same folder and is checked in the same way.
 
 ## Live text
 

@@ -50,6 +50,8 @@ pub enum Order {
         id: Id,
         said: Said,
         text: String,
+        /// What it was before clean-up, if that changed it.
+        original: Option<String>,
     },
     /// There is no text, or no place for it. Answered with [`News::Saved`].
     Failed {
@@ -65,12 +67,15 @@ pub enum Order {
     Resolve {
         entry: i64,
         text: String,
+        original: Option<String>,
         keep: bool,
     },
     Problem {
         entry: i64,
         problem: String,
     },
+    /// Says when everything before it is done.
+    Report(Sender<()>),
 }
 
 #[derive(Debug, PartialEq)]
@@ -91,6 +96,7 @@ struct New {
     said: Said,
     /// Or the problem.
     text: Result<String, String>,
+    original: Option<String>,
 }
 
 struct Journal {
@@ -167,9 +173,19 @@ impl Keeper {
                     journal.add(&pcm);
                 }
             }
-            Order::Text { id, said, text } => {
-                let text = Ok(text);
-                self.save(New { id, said, text }, None);
+            Order::Text {
+                id,
+                said,
+                text,
+                original,
+            } => {
+                let new = New {
+                    id,
+                    said,
+                    text: Ok(text),
+                    original,
+                };
+                self.save(new, None);
             }
             Order::Failed {
                 id,
@@ -177,8 +193,13 @@ impl Keeper {
                 problem,
                 reason,
             } => {
-                let text = Err(problem);
-                self.save(New { id, said, text }, Some(reason));
+                let new = New {
+                    id,
+                    said,
+                    text: Err(problem),
+                    original: None,
+                };
+                self.save(new, Some(reason));
             }
             Order::Forget(id) => {
                 // Not if the history is still missing it.
@@ -186,12 +207,21 @@ impl Keeper {
                     self.forget(id);
                 }
             }
-            Order::Resolve { entry, text, keep } => {
-                self.change(|history| history.resolve(entry, &text, keep));
+            Order::Resolve {
+                entry,
+                text,
+                original,
+                keep,
+            } => {
+                self.change(|history| {
+                    history.resolve(entry, &text, keep)?;
+                    original.map_or(Ok(()), |o| history.keep_original(entry, &o))
+                });
             }
             Order::Problem { entry, problem } => {
                 self.change(|history| history.set_problem(entry, &problem));
             }
+            Order::Report(done) => drop(done.send(())),
         }
     }
 
@@ -220,12 +250,19 @@ impl Keeper {
     fn write(&self, new: &New) -> Result<i64> {
         let history = self.history.lock().unwrap_or_else(PoisonError::into_inner);
         let said = &new.said;
-        match (said.entry, &new.text) {
+        let entry = match (said.entry, &new.text) {
             (Some(entry), Ok(text)) => history.resolve(entry, text, true).map(|()| entry),
             (Some(entry), Err(problem)) => history.set_problem(entry, problem).map(|()| entry),
             (None, Ok(text)) => history.add(said.created, &said.pcm, text),
             (None, Err(problem)) => history.add_failed(said.created, &said.pcm, problem),
+        }?;
+        // The text is in there. An error would have it added a second time.
+        if let Some(original) = &new.original
+            && let Err(e) = history.keep_original(entry, original)
+        {
+            log::warn!("the history can't keep the original: {e:#}");
         }
+        Ok(entry)
     }
 
     fn save(&mut self, new: New, reason: Option<String>) {
@@ -413,13 +450,20 @@ mod tests {
         desk.record(2);
         desk.catch_up();
         assert_eq!(desk.journals(), 2);
-        let (id, text) = (Id(1), "hi".to_owned());
-        desk.orders.send(Order::Text { id, said, text }).unwrap();
+        let text = Order::Text {
+            id: Id(1),
+            said,
+            text: "hi".into(),
+            original: Some("um, hi".into()),
+        };
+        desk.orders.send(text).unwrap();
         assert!(matches!(
             desk.news.recv().unwrap(),
             News::Saved { entry: Some(_), .. }
         ));
         assert_eq!(desk.journals(), 1);
+        let saved = desk.history.lock().unwrap().list("", 9).unwrap().remove(0);
+        assert_eq!(saved.original.as_deref(), Some("um, hi"));
         desk.orders.send(Order::Forget(Id(2))).unwrap();
         desk.catch_up();
         assert_eq!(desk.journals(), 0);

@@ -132,7 +132,7 @@ impl Hub {
     pub(super) fn next_late(&self) -> Option<Instant> {
         let now = Instant::now();
         let dictations = self.jobs.values().filter_map(|j| {
-            let finished = j.waiting_since?;
+            let finished = j.waiting_since.filter(|_| j.heard.is_none())?;
             Some(self.due(&j.round, finished, &j.recording))
         });
         let entries = self.agains.values();
@@ -161,6 +161,7 @@ impl Hub {
             // The others have their answer.
             let speaking = !j.recording.is_finished() && j.early.is_none();
             (speaking || j.waiting_since.is_some())
+                && j.heard.is_none()
                 && is_late(&j.round, j.waiting_since, &j.recording)
         });
         let dictations: Vec<_> = dictations
@@ -220,6 +221,7 @@ impl Hub {
             only_here,
         };
         self.request_again(entry, &again);
+        self.prepare_clean_up();
         self.agains.insert(entry, again);
     }
 
@@ -244,19 +246,12 @@ impl Hub {
         let Some(mut again) = self.agains.remove(&entry) else {
             return;
         };
-        let problem = |problem| Order::Problem { entry, problem };
-        let order = match answer {
-            Ok(text) => {
-                // Someone may have been quiet. Then there is nothing to keep.
-                match self.finished(text) {
-                    Some(text) => Order::Resolve {
-                        entry,
-                        text,
-                        keep: self.view.settings.dictation.keep_history,
-                    },
-                    None => problem("nobody spoke".into()),
-                }
+        let problem = match answer {
+            Ok(Some(text)) if !text.trim().is_empty() => {
+                return self.clean_up(For::Entry(entry), text, token);
             }
+            // Someone may have been quiet. Then there is nothing to keep.
+            Ok(_) => "nobody spoke".into(),
             Err(why) => {
                 let next = self.after(&mut again.round, &why);
                 if let Some(who) = next.filter(|_| !again.only_here) {
@@ -265,9 +260,24 @@ impl Hub {
                     self.agains.insert(entry, again);
                     return;
                 }
-                problem(again.round.problem().unwrap_or_default())
+                again.round.problem().unwrap_or_default()
             }
         };
+        self.retry_ended(entry, Order::Problem { entry, problem });
+    }
+
+    /// The text of one that was tried again.
+    pub(super) fn tried_again(&mut self, entry: i64, text: String, original: Option<String>) {
+        let order = Order::Resolve {
+            entry,
+            text,
+            original,
+            keep: self.view.settings.dictation.keep_history,
+        };
+        self.retry_ended(entry, order);
+    }
+
+    fn retry_ended(&mut self, entry: i64, order: Order) {
         self.view.retrying.remove(&entry);
         let _ = self.keeper.send(order);
     }

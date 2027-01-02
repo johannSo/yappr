@@ -11,6 +11,7 @@ use std::{
 use yappr_core::{
     app::{App, Do, Parts},
     catalog::catalog,
+    clean_up,
     handy::Places,
     insert::{Inserter, Outcome, Way},
     ipc::{self, Command as Key, Listener},
@@ -193,6 +194,7 @@ fn the_icon_is_an_ear_then_a_brain_then_the_logo_again() {
         inserter: Box::new(Nowhere),
         players: Box::new(media::Bus::default()),
         engine: Some(always(Fixed::new("Words.", Duration::from_secs(2)))),
+        clean_up: Box::new(clean_up::Helper::new("no-helper".into())),
         model_host: "http://127.0.0.1:9".into(),
         updater: None,
         handy: Places::from_env(),

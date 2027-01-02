@@ -51,6 +51,10 @@ The first build compiles the engine (18 minutes). Install `ccache` and set
   replaces an engine that is stuck. `worker/live.rs` lets the engine write along
   while someone speaks, whenever nobody else needs it, with the words of `live.rs`.
   `engine/` wraps `transcribe-cpp`: silence, splitting, language detection.
+- `clean_up.rs` is optional and has a language model take out fillers and fix the
+  grammar. `clean_up/helper.rs` runs it in a process of its own (`process.rs`), on
+  the speech engine's ggml (`qwen.cpp`). `check.rs` decides whether an answer may be
+  used, start there. `app/clean_up.rs` is the hub's part.
 - `recorder.rs`, `insert.rs`, `player.rs`: microphone, cursor, speakers.
 - `tray.rs` is the icon in the desktop's tray. Its pictures are in `assets/tray`.
 - `audio_file.rs` reads audio files of every kind. `app/files.rs` is the hub's part.

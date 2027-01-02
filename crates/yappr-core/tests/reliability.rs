@@ -10,6 +10,7 @@ use std::{
 };
 use yappr_core::{
     app::{App, Do, Parts},
+    clean_up,
     engine::{CancelToken, EngineError},
     handy::Places,
     history::{Entry, History},
@@ -193,6 +194,7 @@ impl Desk {
             inserter: Box::new(Cursor(tx, cursor)),
             players: Box::new(Nothing),
             engine: Some(always(Ears(hears))),
+            clean_up: Box::new(clean_up::Helper::new("no-helper".into())),
             model_host: "http://127.0.0.1:1".into(),
             updater: None,
             handy: Places::from_env(),

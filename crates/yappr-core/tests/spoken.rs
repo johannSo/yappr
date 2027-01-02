@@ -9,6 +9,7 @@ use std::{
 use yappr_core::{
     app::{App, Do, Parts},
     catalog::catalog,
+    clean_up,
     engine::{CancelToken, EngineError},
     handy::Places,
     history::History,
@@ -122,6 +123,7 @@ fn trying_again_writes_symbols_and_numbers_too() {
         inserter: Box::new(paper.clone()),
         players: Box::new(Silence),
         engine: Some(always(Says(SAID))),
+        clean_up: Box::new(clean_up::Helper::new("no-helper".into())),
         model_host: "http://127.0.0.1:9".into(),
         updater: None,
         handy: Places::from_env(),

@@ -1,6 +1,7 @@
 //! Everything that can be seen. This is the only place that knows GPUI, and
 //! it only reads the app's current view and sends it wishes.
 
+mod clean_up;
 mod computers;
 mod dictation;
 mod dot_view;

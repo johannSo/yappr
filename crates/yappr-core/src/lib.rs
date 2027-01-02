@@ -3,6 +3,7 @@
 pub mod app;
 pub mod audio_file;
 pub mod catalog;
+pub mod clean_up;
 pub mod clock;
 pub mod combination;
 pub mod desktop;

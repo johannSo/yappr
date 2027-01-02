@@ -4,7 +4,7 @@
 use super::{
     main_window::Main,
     menu::{Choice, Item, Place, act},
-    parts::{self, Face, Fit, Icon, Look, button, face, field, heading, icon, text},
+    parts::{self, Face, Fit, Icon, Look, bold, button, face, field, heading, icon, text},
     theme::{TEXT, Theme, theme},
 };
 use component::input::{Input, InputEvent, InputState};
@@ -142,6 +142,12 @@ impl Main {
         }
     }
 
+    fn copy_original(&mut self, id: i64, cx: &mut Context<Self>) {
+        if let Some(words) = self.history.entry(id).and_then(|e| e.original.clone()) {
+            self.copy(words, cx);
+        }
+    }
+
     pub fn play(&mut self, id: i64, cx: &mut Context<Self>) {
         if self.playing.take() == Some(id) {
             self.player.stop();
@@ -242,6 +248,14 @@ impl Main {
                     .icon(Icon::Copy)
                     .note("Ctrl C"),
             );
+            if entry.original.is_some() {
+                items.push(
+                    Item::new("Copy as spoken", move |this, _, cx| {
+                        this.copy_original(id, cx)
+                    })
+                    .icon(Icon::Copy),
+                );
+            }
         } else if entry.has_recording {
             items.push(
                 Item::new("Try again", move |this, _, cx| this.retry(id, false, cx))
@@ -527,6 +541,12 @@ impl Main {
                             )
                             .children(play),
                     )
+                    .children(
+                        entry
+                            .original
+                            .as_ref()
+                            .map(|original| self.as_spoken(id, original, t, cx)),
+                    )
             }
             None => {
                 let again = parts::faded(button("retry", Look::Main, Fit::Large, t), retrying)
@@ -613,6 +633,30 @@ impl Main {
                             this.delete_entry(id, window, cx)
                         })),
                 ),
+            )
+    }
+
+    /// What a text was before clean-up.
+    fn as_spoken(&self, id: i64, original: &str, t: &Theme, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(12.))
+            .p(px(20.))
+            .rounded(px(24.))
+            .bg(t.field)
+            .child(bold("As you said it", 13.).text_color(t.ink_3))
+            .child(
+                text(original.to_owned(), 15.)
+                    .line_height(px(22.))
+                    .text_color(t.ink_2),
+            )
+            .child(
+                button("copy-original", Look::Soft, Fit::Small, t)
+                    .child(icon(Icon::Copy, 18.))
+                    .child(parts::label("Copy"))
+                    .on_click(cx.listener(move |this, _, _, cx| this.copy_original(id, cx))),
             )
     }
 }

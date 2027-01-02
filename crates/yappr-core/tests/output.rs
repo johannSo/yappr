@@ -9,6 +9,7 @@ use std::{
 use yappr_core::{
     app::{App, Do, Parts},
     catalog::catalog,
+    clean_up,
     handy::Places,
     history::History,
     insert::{Inserter, Outcome, Way},
@@ -77,6 +78,7 @@ fn trying_again_gives_the_text_the_way_you_like_it() {
         inserter: Box::new(Nowhere),
         players: Box::new(Bus::default()),
         engine: Some(always(Fixed::new("uh, call Ada", Duration::ZERO))),
+        clean_up: Box::new(clean_up::Helper::new("no-helper".into())),
         model_host: "http://127.0.0.1:9".into(),
         updater: None,
         handy: Places::default(),

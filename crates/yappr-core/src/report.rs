@@ -51,6 +51,20 @@ pub fn write(view: &View) -> String {
     }
     line("Models", view.installed.join(", "));
     line("In use", s.model.clone().unwrap_or_else(|| "none".into()));
+    let trouble = view.clean_up.trouble.as_ref();
+    line(
+        "Clean-up",
+        format!(
+            "{}, model {}{}",
+            if s.dictation.clean_up { "on" } else { "off" },
+            if view.clean_up.installed {
+                "here"
+            } else {
+                "missing"
+            },
+            trouble.map_or_else(String::new, |t| format!(", {t}")),
+        ),
+    );
     line(
         "Languages",
         format!(

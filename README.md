@@ -26,6 +26,7 @@ layer-shell and virtual-keyboard support, such as Sway, should work too. So does
 - [Getting text into apps](#getting-text-into-apps)
 - [Choosing a model](#choosing-a-model)
 - [Names and jargon](#names-and-jargon)
+- [Cleaning up what you say](#cleaning-up-what-you-say)
 - [Audio files](#audio-files)
 - [Using a second computer](#using-a-second-computer)
 - [Using your phone](#using-your-phone)
@@ -290,6 +291,26 @@ On the Vocabulary page, add the words Yappr should get right.
   the list, "hyperland" comes out right. A paired phone gets them too.
 - **Replacements** change exactly what you enter, such as "k8" to "k8s". Use them
   for short words, and for whatever comes out wrong the same way every time.
+
+## Cleaning up what you say
+
+"Clean up what I say" in Settings takes out "um", repeated words and false starts,
+and fixes grammar and punctuation, in English and German. It's off until you turn
+it on, and needs a second model of 1.4 GB, which you download and delete right
+there.
+
+The model runs on your processor, on the computer you speak to. Nothing is sent
+anywhere. It takes a second or two per sentence on a laptop, at most half a minute
+for a long text, and about 1.6 GB of memory while you dictate. After ten minutes
+without a dictation the memory is free again.
+
+Yappr compares every sentence with what you said. If a number, a name, a "not" or
+too many words differ, or the model is stuck, too slow or out of memory, you get
+the sentence the way you said it. The History keeps both versions.
+
+What a phone types on this computer is cleaned up as well. Text that stays on the
+phone isn't, and neither is `yappr transcribe`. Texts under four words, other
+languages and very long sentences stay as they are.
 
 ## Symbols and numbers
 
@@ -661,9 +682,9 @@ for `yappr --toggle` and `yappr --cancel` keep working.
 Your old model files stay in `~/.local/share/yappr/models`. The new Yappr can't
 use them, so you can delete those folders to save space.
 
-The AI clean-up, pausing from the tray icon, the Catppuccin and Tokyo Night
-themes, per-app styles, the OpenClaw connection and inserting through `libei` are
-gone.
+The AI clean-up is a [switch](#cleaning-up-what-you-say) now, with another model.
+Pausing from the tray icon, the Catppuccin and Tokyo Night themes, per-app styles,
+the OpenClaw connection and inserting through `libei` are gone.
 [docs/decisions.md](docs/decisions.md) has the full list.
 
 ## Coming from Handy

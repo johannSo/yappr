@@ -89,6 +89,8 @@ pub struct Dictation {
     pub typing_tool: TypingTool,
     /// The user's own script, for `Insert::Script`.
     pub script: Option<String>,
+    /// Have a model on this computer take out fillers and fix the grammar.
+    pub clean_up: bool,
     pub keep_history: bool,
     pub overlay: bool,
     /// Show in it what is being said, with models that can write along.
@@ -310,6 +312,7 @@ impl Default for Dictation {
             insert: Insert::Type,
             typing_tool: TypingTool::Auto,
             script: None,
+            clean_up: false,
             keep_history: true,
             overlay: true,
             live_text: true,

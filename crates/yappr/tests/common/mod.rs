@@ -16,12 +16,18 @@ use std::{
 };
 use yappr_core::{
     catalog::catalog,
+    clean_up,
     download::{MODEL_HOST, Stop, Store, agent},
     history::{Entry, History},
     paths::Paths,
 };
 
 pub const MODEL: &str = "whisper-tiny.en";
+
+/// What the engine hears when there's a model for clean-up, and what that makes
+/// of it.
+pub const SPOKEN: &str = "Um, we need the the door on Monday. ";
+pub const CLEANED: &str = "We need the door on Monday.";
 
 pub struct Computer {
     pub name: String,
@@ -180,6 +186,36 @@ impl Computer {
         let before = fs::read_to_string(&file).unwrap();
         fs::write(file, before.replace(MODEL, &model.id)).unwrap();
         self
+    }
+
+    /// Clean-up is on, and a script is the model. It does what the file `mode`
+    /// says: [`good`](Self::clean_up_is) at first.
+    pub fn with_clean_up(mut self) -> Self {
+        let models = self.paths().models();
+        fs::create_dir_all(&models).unwrap();
+        let kept = clean_up::Kept::new(&models, "");
+        let file = fs::File::create(kept.path()).unwrap();
+        file.set_len(clean_up::SIZE).unwrap();
+        self.clean_up_is("good");
+        let program = self.root.join("pretended");
+        write_program(&program, include_str!("clean_up.sh"));
+        self.set("YAPPR_TEST_CLEAN_UP", program.display().to_string());
+        self.set("YAPPR_TEST_ENGINE", SPOKEN);
+        self.change_settings("[dictation]\nclean_up = true");
+        self
+    }
+
+    pub fn clean_up_is(&self, mode: &str) {
+        fs::write(self.root.join("mode"), mode).unwrap();
+    }
+
+    /// How often the script was started, and how many texts it got.
+    pub fn clean_ups(&self) -> (usize, usize) {
+        let lines = |name: &str| {
+            let file = fs::read_to_string(self.root.join(name));
+            file.unwrap_or_default().lines().count()
+        };
+        (lines("starts"), lines("texts"))
     }
 
     /// The real speech engine.

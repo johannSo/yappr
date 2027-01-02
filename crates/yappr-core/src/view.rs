@@ -204,6 +204,7 @@ pub struct View {
     pub old_app: bool,
     /// `None` on every other desktop.
     pub gnome: Option<gnome::State>,
+    pub clean_up: crate::app::CleanUp,
     pub updates: Updates,
     pub handy: crate::handy::Shown,
     pub quitting: bool,

@@ -24,6 +24,8 @@ pub struct Entry {
     pub seconds: f64,
     /// `None`: it couldn't be transcribed yet.
     pub text: Option<String>,
+    /// What it was before clean-up, if that changed it.
+    pub original: Option<String>,
     /// What to tell the user about a failed one.
     pub problem: Option<String>,
     pub has_recording: bool,
@@ -49,6 +51,7 @@ fn create(db: &Connection) -> rusqlite::Result<()> {
              created INTEGER NOT NULL,
              seconds REAL NOT NULL,
              text TEXT,
+             original TEXT,
              problem TEXT,
              recording INTEGER NOT NULL DEFAULT 0
          );
@@ -94,7 +97,7 @@ fn take_over(db: &Connection, recordings: &Path) -> Result<()> {
     Ok(())
 }
 
-const COLUMNS: &str = "id, created, seconds, text, problem, recording";
+const COLUMNS: &str = "id, created, seconds, text, original, problem, recording";
 
 impl History {
     pub fn open(paths: &Paths) -> Result<Self> {
@@ -160,6 +163,10 @@ impl History {
             create(&db)?;
             take_over(&db, &paths.recordings())?;
             change.commit()?;
+        }
+        // Without a new version number: an older Yappr gets along with it.
+        if db.prepare("SELECT original FROM dictation").is_err() {
+            db.execute_batch("ALTER TABLE dictation ADD COLUMN original TEXT")?;
         }
         // Finds out now whether the list can be read and written at all. If
         // not, it stays like that until it's opened again.
@@ -239,6 +246,15 @@ impl History {
         } else {
             self.delete(id).map(drop)
         }
+    }
+
+    /// Remembers what a text was before it was cleaned up, if that's another one.
+    pub fn keep_original(&self, id: i64, original: &str) -> Result<()> {
+        self.db.execute(
+            "UPDATE dictation SET original = ?1 WHERE id = ?2 AND text IS NOT ?1",
+            params![original, id],
+        )?;
+        Ok(())
     }
 
     pub fn set_problem(&self, id: i64, problem: &str) -> Result<()> {
@@ -333,13 +349,15 @@ impl History {
             crate::paths::write_private(&self.recording_path(e.id), recording)?;
         }
         self.db.execute(
-            "INSERT OR IGNORE INTO dictation (id, created, seconds, text, problem, recording)
-             VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT OR IGNORE INTO dictation (id, created, seconds, text, original, problem,
+                                              recording)
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
             params![
                 e.id,
                 e.created,
                 e.seconds,
                 e.text,
+                e.original,
                 e.problem,
                 deleted.recording.is_some()
             ],
@@ -458,8 +476,9 @@ fn read(row: &Row) -> rusqlite::Result<Entry> {
         created: row.get(1)?,
         seconds: row.get(2)?,
         text: row.get(3)?,
-        problem: row.get(4)?,
-        has_recording: row.get(5)?,
+        original: row.get(4)?,
+        problem: row.get(5)?,
+        has_recording: row.get(6)?,
     })
 }
 
@@ -502,6 +521,7 @@ mod tests {
     fn deleting_can_be_undone_with_text_and_recording() {
         let (_temp, h) = open();
         let id = h.add(5, &pcm(), "Grüße").unwrap();
+        h.keep_original(id, "Ähm, Grüße").unwrap();
         let before = h.get(id).unwrap();
         let deleted = h.delete(id).unwrap().unwrap();
         assert_eq!((h.get(id).unwrap(), files(&h)), (None, 0));
@@ -558,6 +578,45 @@ mod tests {
         ] {
             assert_eq!(h.list(search, 9).unwrap().len(), hits, "{search}");
         }
+    }
+
+    #[test]
+    fn a_history_from_before_clean_up_keeps_working_both_ways() {
+        let temp = Temp::new();
+        let db = Connection::open(temp.paths().database()).unwrap();
+        // As version 1.4.0 made it.
+        db.execute_batch(
+            "CREATE TABLE dictation (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT, created INTEGER NOT NULL,
+                 seconds REAL NOT NULL, text TEXT, problem TEXT,
+                 recording INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE TABLE speed (
+                 model TEXT NOT NULL, processor TEXT NOT NULL, realtime REAL NOT NULL,
+                 PRIMARY KEY (model, processor)
+             );
+             INSERT INTO dictation (created, seconds, text) VALUES (1, 2, 'old');
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+        for _ in 0..2 {
+            let h = History::open(&temp.paths()).unwrap();
+            let old = h.list("", 9).unwrap().pop().unwrap();
+            assert_eq!((old.text.as_deref(), old.original), (Some("old"), None));
+            h.keep_original(old.id, "um, old").unwrap();
+            let old = h.get(old.id).unwrap().unwrap();
+            assert_eq!(old.original.as_deref(), Some("um, old"));
+            h.db.execute("UPDATE dictation SET original = NULL", [])
+                .unwrap();
+        }
+        // What 1.4.0 does with it after going back.
+        db.execute_batch(
+            "INSERT INTO dictation (created, seconds, text, problem, recording)
+             VALUES (3, 4, 'new', NULL, 0);",
+        )
+        .unwrap();
+        let h = History::open(&temp.paths()).unwrap();
+        assert_eq!(h.list("", 9).unwrap().len(), 2);
     }
 
     #[test]

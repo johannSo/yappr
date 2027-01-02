@@ -14,6 +14,7 @@ use std::{
 use yappr_core::{
     app::{App, Do, Parts},
     catalog::catalog,
+    clean_up,
     download::{MODEL_HOST, Store},
     engine::{CancelToken, EngineError},
     handy::Places,
@@ -207,6 +208,7 @@ impl Desk {
             inserter: Box::new(Cursor(tx)),
             players: Box::new(Nothing),
             engine: Some(always(Along(how, did.clone()))),
+            clean_up: Box::new(clean_up::Helper::new("no-helper".into())),
             model_host: "http://127.0.0.1:1".into(),
             updater: None,
             handy: Places::from_env(),

@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Computer, free_port, until, wait};
+use common::{CLEANED, Computer, SPOKEN, free_port, until, wait};
 use std::{
     fs,
     path::PathBuf,
@@ -243,6 +243,41 @@ fn spoken_symbols_count_for_what_a_computer_types() {
         _ => None,
     });
     assert_eq!(text, said);
+}
+
+#[test]
+fn a_computer_cleans_up_what_it_types_but_not_what_goes_back_to_the_phone() {
+    let mut desktop = Computer::new("desktop").with_model().with_clean_up();
+    desktop.change_settings(&format!(
+        "[computers]\nshare = true\nport = {}",
+        free_port()
+    ));
+    desktop.start();
+    let pocket = Pocket::new(&desktop);
+    pocket.pair(&desktop);
+    desktop.run(&["clients", "typing", "Pixel", "on"]);
+    pocket.until_typing(Typing::Allowed);
+
+    let id = pocket.dictate(To::Phone);
+    let text = pocket.event("the text", |e| match e {
+        Event::Text { id: i, text, .. } if *i == id => Some(text.clone()),
+        _ => None,
+    });
+    assert_eq!(text, SPOKEN.trim());
+    assert_eq!(desktop.clean_ups(), (0, 0));
+
+    pocket.dictate(To::Computer);
+    assert_eq!(pocket.there(), (Ended::Typed, None));
+    assert_eq!(desktop.typed(), CLEANED);
+    assert_eq!(desktop.clean_ups(), (1, 1));
+
+    // The phone doesn't wait forever for a model that is stuck.
+    desktop.clean_up_is("stuck");
+    pocket.dictate(To::Computer);
+    assert_eq!(pocket.there(), (Ended::Typed, None));
+    assert_eq!(desktop.typed(), [CLEANED, SPOKEN.trim()].concat());
+    assert!(desktop.history().is_empty());
+    assert!(!desktop.log().contains("the door"));
 }
 
 #[test]

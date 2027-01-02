@@ -37,6 +37,10 @@ automatic tests.
       full-screen app.
 - [ ] While live text is showing, press "Try again" on an older dictation. Its text
       comes at once, and the live text goes on.
+- [ ] Turn on "Clean up what I say" and download its model. Speak a few sentences in
+      English and German, with "um", repeated words and a correction. The text means
+      what you said, and the History has both versions.
+- [ ] The same on battery and while something else is busy. Is the wait still fine?
 - [ ] Unplug a USB microphone while speaking. What you said before arrives.
 - [ ] Restart the computer while speaking, and run `pkill -9 yappr` while speaking.
       Each time the recording is in the History afterwards, and "Try again" works.
