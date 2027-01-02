@@ -416,8 +416,10 @@ impl Hub {
         }
         let step = Step::Failed(problem);
         if let Some(run) = &mut self.updating.run {
+            // One that is still to begin had no part in this, and gets its turn.
             if run.plan.version == *version
                 && let Some(this) = run.this()
+                && this.step != Step::Next
             {
                 this.step = step;
             }
