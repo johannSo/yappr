@@ -95,6 +95,9 @@ pub struct Dictation {
     pub live_text: bool,
     /// Pause music and videos during a recording.
     pub pause_media: bool,
+    /// "new line" and "at sign" become what they name.
+    pub spoken_symbols: bool,
+    pub numbers: Numbers,
     pub max_seconds: u32,
     pub unload_model_after_seconds: u64,
 }
@@ -133,6 +136,19 @@ pub enum TypingTool {
     Dotool,
     Ydotool,
     Xdotool,
+}
+
+/// How numbers are written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Numbers {
+    /// As the model wrote them.
+    #[default]
+    AsHeard,
+    /// "3"
+    Digits,
+    /// "three"
+    Words,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -298,6 +314,8 @@ impl Default for Dictation {
             overlay: true,
             live_text: true,
             pause_media: false,
+            spoken_symbols: false,
+            numbers: Numbers::AsHeard,
             max_seconds: 300,
             unload_model_after_seconds: 600,
         }
@@ -367,6 +385,15 @@ impl Vocabulary {
         let fine = |t: &&String| clean_word(t).is_some_and(|c| c == **t);
         let terms = self.terms.iter().filter(fine);
         terms.take(WORDS_AT_MOST).cloned().collect()
+    }
+
+    /// What is spelled exactly as the user wants it.
+    pub fn fixed(&self) -> Vec<&str> {
+        if !self.enabled {
+            return Vec::new();
+        }
+        let new = self.replacements.iter().map(|r| r.to.as_str());
+        self.terms.iter().map(String::as_str).chain(new).collect()
     }
 
     /// Adds a word. In another spelling it takes the place of the old one.
@@ -950,5 +977,23 @@ to = "GUI"
         assert_eq!(settings.dictation.typing_tool, TypingTool::Auto);
         assert_eq!(settings.dictation.script, None);
         assert_eq!(Settings::default().dictation.insert, Insert::Type);
+    }
+
+    #[test]
+    fn symbols_and_numbers_stay_as_heard_until_someone_changes_that() {
+        let mut settings = Settings::parse("[dictation]\ninsert = \"paste\"\n").unwrap();
+        assert!(!settings.dictation.spoken_symbols);
+        assert_eq!(settings.dictation.numbers, Numbers::AsHeard);
+        settings.dictation.spoken_symbols = true;
+        for (numbers, name) in [
+            (Numbers::AsHeard, "as_heard"),
+            (Numbers::Digits, "digits"),
+            (Numbers::Words, "words"),
+        ] {
+            settings.dictation.numbers = numbers;
+            let text = toml::to_string_pretty(&settings).unwrap();
+            assert!(text.contains(&format!("numbers = \"{name}\"")), "{text}");
+            assert_eq!(Settings::parse(&text).unwrap(), settings);
+        }
     }
 }

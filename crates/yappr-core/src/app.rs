@@ -1293,7 +1293,7 @@ impl Hub {
         // would be gone.
         let end = match answer {
             Ok(text) => {
-                let text = text.map(|t| output::write(&self.view.settings, &t));
+                let text = self.finished(text);
                 Input::Transcribed { id, text }
             }
             // The questions say themselves that the model is on its way.
@@ -1333,6 +1333,12 @@ impl Hub {
             self.input(Input::Captured { id, length });
         }
         self.listen_again();
+    }
+
+    /// What gets written for what a model heard. `None` if that was nothing.
+    fn finished(&self, heard: Option<String>) -> Option<String> {
+        let heard = heard.filter(|text| !text.trim().is_empty())?;
+        Some(output::write(&self.view.settings, &heard))
     }
 
     fn insert(&mut self, id: Id, text: String) -> Option<Input> {
@@ -1772,7 +1778,8 @@ impl Hub {
     /// isn't logged and doesn't go into the history: that's on the phone.
     fn insert_here(&mut self, text: &str, answer: InsertAnswer) {
         self.last_use = Instant::now();
-        let text = output::write(&self.view.settings, text);
+        // Nobody at the phone sees whether a line break would send something.
+        let text = output::write_line(&self.view.settings, text);
         let way = Way::from(&self.view.settings.dictation);
         let _ = self.inserter.send(Put::FromPhone { text, way, answer });
     }

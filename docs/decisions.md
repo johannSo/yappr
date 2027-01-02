@@ -174,10 +174,11 @@ They are in the git history before 1.0. `data/` is untouched.
 
 ## How text comes out
 
-- **`output::shape` is the last step,** once per text, on the computer that writes
-  it. It comes after everything that looks at words, because a text in small
-  letters or without its full stop is harder to read for other rules. A text that
-  has to stay exactly as it is doesn't go through it.
+- **`output::write` has the whole order,** once per text, on the computer that
+  writes it: first [symbols and numbers](#symbols-and-numbers) with the vocabulary,
+  then `output::shape`. That one comes after everything that looks at words, because
+  a text in small letters or without its full stop is harder to read for other
+  rules. A text that has to stay exactly as it is doesn't go through it.
 - **Who has it:** dictations here, those a paired computer transcribed, "Try
   again", "Retry", the trial in setup, and what a phone types on this computer. The
   history has the text as it was written.
@@ -209,6 +210,53 @@ They are in the git history before 1.0. `data/` is untouched.
 - **"Never" takes one full stop away.** "?", "!" and "…" say something, and "a.m." and
   "usw." need theirs. "Always" adds none after an address, a comma or an emoji.
 - **No space comes after a line break.** It would start the next line.
+
+## Symbols and numbers
+
+- **`spoken::finish` does them in this order:** the vocabulary, then symbols, then
+  numbers. So a replacement can repair a misheard "at sign", and a number next to a
+  bracket is still a number. Names from the vocabulary keep their numbers.
+- **The same texts have them** as in [How text comes out](#how-text-comes-out). The
+  phone has a keyboard for symbols and no such setting.
+- **When in doubt, the words stay.** The names are ordinary words, so their
+  neighbours decide: an article, a verb or "of" next to "new line" means someone
+  talks about one. Of 2.8 million English and German sentences from Tatoeba, spoken
+  symbols change four. The numbers were tried on 85,000 of them. "Unterstrich" with
+  a small letter is the past of "unterstreichen".
+- **Punctuation that a model puts around a name goes away:** "Hello. New line. How
+  are you?" is "Hello." and "How are you?" on two lines. After a line break a
+  capital follows only if a sentence ended or the model wrote one.
+- **"joni at sign example dot com" is joni@example.com,** in small letters even if
+  the model wrote "Joni". "at" alone never becomes "@", in neither language, because
+  "at example.com" is ordinary English. "dot" needs a known ending after it, such as
+  com, de or md, unless there is an at sign before it. "net", "app" and "log" aren't
+  among them, because they are words. Without an address, "at sign Joni" is "@Joni".
+- **A slash joins** what is around it. At the start of a path, as in "cd slash
+  home", a space comes before it.
+- **Enter is never pressed for a spoken line break.** It sends the message in most
+  chats and runs the line in a terminal. Pasted, a line break is only a character.
+  So such a text is pasted with Ctrl+V, even if "Typing" was chosen, and with GNOME
+  it goes into the field as it is. Shift+Enter isn't used: some apps don't know it,
+  and in a terminal it's Enter.
+- **Terminals get a space instead,** because not all of them ask before they run
+  what is pasted. So does an app that Yappr can't name, as on KDE and X11, unless it
+  is pasted with Ctrl+V, which terminals don't do. "New line" alone inserts nothing
+  there.
+- A phone's text always arrives on one line, as before. Nobody there sees the app.
+  "New line" alone arrives as these words, because the phone says "typed". The space
+  after the text stays, there and in a terminal.
+- A script and "Clipboard only" get the line breaks, because nothing is pressed.
+- With spoken symbols off, line breaks go the same way as before.
+- **Numbers look at the language of the sentence,** by its small words, and only
+  change English and German that you speak. Other languages share words like "elf",
+  "six" and "ten".
+- **As digits:** also "a hundred and five" (but not "a hundred" alone),
+  "dreiundzwanzig", "three point five" and "seven thirty pm". "seven thirty" alone
+  may be a time, a price or two numbers and stays, like "one of them", "a day or
+  two", ordinals and fractions.
+- **As words:** whole numbers up to 100. Whatever has a unit, is a date or a time, or
+  counts pages, rooms and versions keeps its digits, as in a book.
+- Numbers that belong together change together: never "between five and 6".
 
 ## GNOME
 

@@ -11,7 +11,7 @@ use super::{
     shortcut::{self, Key, Order, Pressed, Wanted},
 };
 use crate::{
-    insert::{Environment, Outcome},
+    insert::{Environment, Outcome, Way},
     paths::testing::Temp,
     settings::Insert,
 };
@@ -706,7 +706,7 @@ impl Pretended {
     /// What became of the text, and what is on the clipboard.
     fn insert(&self, gnome: &mut Gnome, text: &str, how: Insert) -> (Outcome, Option<String>) {
         let clipboard = RefCell::new(None);
-        let outcome = gnome.insert(&self.environment, text, how, &|text| {
+        let outcome = gnome.insert(&self.environment, text, &way(how), &|text| {
             *clipboard.borrow_mut() = Some(text.to_owned());
             Ok(())
         });
@@ -853,6 +853,29 @@ fn chosen_keys_are_pressed_everywhere() {
 }
 
 #[test]
+fn a_terminal_gets_a_line_break_as_a_space() {
+    limited(|| {
+        const TERMINAL: u32 = 60;
+        for how in [Insert::Type, Insert::Paste, Insert::CtrlV] {
+            let Some(gnome) = Pretended::start(|w| w.role = TERMINAL) else {
+                return;
+            };
+            let mut inserter = Gnome::new(gnome.memory.clone());
+            let (outcome, clipboard) = gnome.insert(&mut inserter, "ls\nrm", how);
+            assert_eq!(outcome, Outcome::Inserted);
+            assert_eq!(clipboard, copied("ls rm"), "{how:?}");
+        }
+        let Some(gnome) = Pretended::start(|_| {}) else {
+            return;
+        };
+        let mut inserter = Gnome::new(gnome.memory.clone());
+        let (outcome, clipboard) = gnome.insert(&mut inserter, "a\nb", Insert::Paste);
+        assert_eq!(outcome, Outcome::Inserted);
+        assert_eq!(clipboard, copied("a\nb"));
+    });
+}
+
+#[test]
 fn terminals_paste_with_shift() {
     limited(|| {
         const TERMINAL: u32 = 60;
@@ -957,7 +980,7 @@ fn without_any_service_the_text_is_on_the_clipboard() {
         for environment in [empty, gone, Vec::new()] {
             let clipboard = RefCell::new(None);
             let mut gnome = Gnome::new(Memory::new(&temp.paths()));
-            let outcome = gnome.insert(&environment, "hi", Insert::Type, &|text| {
+            let outcome = gnome.insert(&environment, "hi", &way(Insert::Type), &|text| {
                 *clipboard.borrow_mut() = Some(text.to_owned());
                 Ok(())
             });
@@ -965,6 +988,16 @@ fn without_any_service_the_text_is_on_the_clipboard() {
             assert_eq!(clipboard.into_inner(), copied("hi"));
         }
     });
+}
+
+/// How texts are inserted while someone can say "new line".
+fn way(insert: Insert) -> Way {
+    Way {
+        insert,
+        tool: Default::default(),
+        script: None,
+        guards_lines: true,
+    }
 }
 
 /// Starts listening, and gives back what it reports and a way to end it.

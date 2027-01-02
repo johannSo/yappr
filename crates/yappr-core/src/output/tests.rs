@@ -1,5 +1,5 @@
 use super::*;
-use crate::settings::{Output, Replacement};
+use crate::settings::{Numbers, Output, Replacement};
 
 fn both() -> Settings {
     Settings {
@@ -373,4 +373,33 @@ fn the_vocabulary_comes_first() {
         write(&settings, "oom, hyperland is fine."),
         "Hyprland is fine"
     );
+}
+
+#[test]
+fn symbols_and_numbers_come_before_the_way_it_looks() {
+    let mut settings = without_fillers();
+    settings.dictation.spoken_symbols = true;
+    settings.dictation.numbers = Numbers::Digits;
+    settings.output.letters = Letters::Small;
+    settings.output.full_stop = FullStop::Never;
+    settings.output.space_after = true;
+    let new = Replacement {
+        from: "add sign".into(),
+        to: "at sign".into(),
+    };
+    settings.vocabulary.replacements = vec![new];
+    let heard = "Um, write to Joni add sign example dot com. New line. Uh, we need three chairs.";
+    let lines = "write to joni@example.com.\nwe need 3 chairs ";
+    assert_eq!(write(&settings, heard), lines);
+    assert_eq!(write_line(&settings, heard), lines.replace('\n', " "));
+}
+
+#[test]
+fn a_line_break_alone_gets_nothing_added() {
+    let mut settings = without_fillers();
+    settings.dictation.spoken_symbols = true;
+    settings.output.full_stop = FullStop::Always;
+    settings.output.space_after = true;
+    assert_eq!(write(&settings, "New line."), "\n");
+    assert_eq!(write_line(&settings, "New line"), "New line. ");
 }

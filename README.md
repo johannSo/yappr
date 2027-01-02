@@ -291,6 +291,44 @@ On the Vocabulary page, add the words Yappr should get right.
 - **Replacements** change exactly what you enter, such as "k8" to "k8s". Use them
   for short words, and for whatever comes out wrong the same way every time.
 
+## Symbols and numbers
+
+Both are in Settings under "Text", work in English and German, and are off at
+first.
+
+**Spoken symbols.** Say the name and get the symbol, with the spaces around it
+that you would type:
+
+| You say | You get |
+|---|---|
+| new line, new paragraph, *neue Zeile, neuer Absatz* | a line break, or an empty line |
+| joni at sign example dot com, *joni At-Zeichen beispiel Punkt de* | joni@example.com, joni@beispiel.de |
+| first underscore name, *Unterstrich* | first_name |
+| yes slash no, backslash, hyphen, *Schrägstrich, Bindestrich* | yes/no, \\, - |
+| open bracket … close bracket, *Klammer auf … Klammer zu* | ( … ) |
+| open square bracket, open brace, open quote, *eckige Klammer auf …* | [ { " |
+| question mark, exclamation mark, semicolon | ? ! ; |
+| hashtag, ampersand, asterisk, plus sign, equals sign, percent sign | # & * + = % |
+
+"dot" and "minus" only count in addresses and file names, as in "readme dot md".
+Yappr leaves the words alone when they seem to be meant: "a new line of products"
+stays. If a model keeps hearing "add sign", add a replacement to "at sign" on the
+Vocabulary page. Replacements come first.
+
+**Line breaks never press Enter,** because that would send your message in a chat
+or run the line in a terminal. A text with a line break is pasted, even if you
+chose "Typing". In a terminal you get a space instead, and also where Yappr can't
+tell which app is in front, unless you choose "Pasting" or "Pasting with Ctrl+V".
+That is the case on KDE and X11.
+
+**Numbers.** Models write "3" or "three" as they like. Choose digits or words to
+have it the same every time. Words are only used up to one hundred. Times, years,
+versions, phone numbers and everything that isn't clear stay as they are: "one of
+them", "half past two", "fünf vor zwölf".
+
+The computer that writes the text decides. On a phone, that means text you send to
+a computer, where it always arrives on one line. `yappr transcribe` prints what the model heard.
+
 ## How text comes out
 
 In Settings, "How text comes out" has a few choices, with a preview that changes

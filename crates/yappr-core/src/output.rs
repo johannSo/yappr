@@ -1,10 +1,10 @@
 //! How a text comes out: words to leave out, capital letters, the full stop at
 //! the end and the space after it. All of it is off until someone wants it.
 //!
-//! [`shape`] is the last step before a text is written, used once per text on
-//! the computer that writes it. It comes after everything that looks at words,
-//! such as the vocabulary. Only a text that has to stay exactly as it is
-//! doesn't go through it.
+//! [`write`] is the whole way from what was heard to what is written, used once
+//! per text on the computer that writes it. [`shape`] is its last step, after
+//! everything that looks at words, such as the vocabulary and spoken symbols.
+//! Only a text that has to stay exactly as it is doesn't go through it.
 //!
 //! There is no model in here, only fixed rules. So when a word or a dot could
 //! mean something else, it stays.
@@ -16,7 +16,7 @@ mod tests;
 
 use crate::{
     settings::{FullStop, Letters, Settings},
-    vocab,
+    spoken,
 };
 
 /// Quotes and brackets, which can stand between a word and its sentence.
@@ -26,7 +26,14 @@ const QUOTES: &[char] = &[
 
 /// What gets written for a text that was heard.
 pub fn write(settings: &Settings, heard: &str) -> String {
-    shape(settings, &vocab::apply(&settings.vocabulary, heard).text)
+    shape(settings, &spoken::finish(settings, heard))
+}
+
+/// The same on one line, for an app that nobody sees. "New line" alone stays as
+/// words, or nothing would arrive.
+pub fn write_line(settings: &Settings, heard: &str) -> String {
+    let line = spoken::on_one_line(&spoken::finish(settings, heard));
+    shape(settings, if line.is_empty() { heard } else { &line })
 }
 
 /// The same text the way the user likes it.

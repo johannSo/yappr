@@ -219,6 +219,33 @@ fn the_computer_decides_how_text_comes_out_only_for_itself() {
 }
 
 #[test]
+fn spoken_symbols_count_for_what_a_computer_types() {
+    let said = "Look at slash home. New line. We need three chairs.";
+    let mut desktop = Computer::new("desktop").with_model();
+    desktop.set("YAPPR_TEST_ENGINE", said);
+    desktop.change_settings(&format!(
+        "[computers]\nshare = true\nport = {}\n\n[dictation]\nspoken_symbols = true\nnumbers = \"digits\"",
+        free_port()
+    ));
+    desktop.start();
+    let pocket = Pocket::new(&desktop);
+    pocket.pair(&desktop);
+    desktop.run(&["clients", "typing", "Pixel", "on"]);
+    pocket.dictate(To::Computer);
+    assert_eq!(pocket.there().0, Ended::Typed);
+    // On one line: nobody at the phone sees what a line break would do.
+    assert_eq!(desktop.typed(), "Look at /home. We need 3 chairs.");
+
+    // The phone writes this one itself, and has no such settings.
+    let id = pocket.dictate(To::Phone);
+    let text = pocket.event("the text", |e| match e {
+        Event::Text { id: i, text, .. } if *i == id => Some(text.clone()),
+        _ => None,
+    });
+    assert_eq!(text, said);
+}
+
+#[test]
 fn without_the_computer_the_recording_waits_and_can_be_tried_again() {
     let mut desktop = desktop();
     let pocket = Pocket::new(&desktop);

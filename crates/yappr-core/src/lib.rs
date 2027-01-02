@@ -31,6 +31,7 @@ pub mod service;
 pub mod settings;
 pub mod setup;
 pub mod shortcuts;
+pub mod spoken;
 pub mod subprocess;
 pub mod tray;
 pub mod update;

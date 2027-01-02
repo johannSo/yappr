@@ -17,6 +17,11 @@ automatic tests.
 - [ ] Dictate into a browser, a terminal and an editor, with umlauts and accents.
 - [ ] Choose each way in Settings under "Put text into apps by" and dictate into
       a browser and a terminal. The clipboard is the old one afterwards.
+- [ ] Turn on "Spoken symbols" and say "first new line second" into a chat, a
+      browser and a terminal, once by typing and once by pasting. Nothing is sent or
+      run, and the terminal has it on one line.
+- [ ] Say your mail address with "at sign" and "dot", in English and in German.
+- [ ] Choose digits, then words, and say a few sentences with numbers in them.
 - [ ] Under "How text comes out", turn on everything and dictate twice in a row into
       a browser, a terminal and an editor. There is one space between the texts.
       Say "um" and "ähm" with your real model: they are gone.
@@ -58,6 +63,8 @@ automatic tests.
 - [ ] Dictate twice in a row into Text Editor, with umlauts and an emoji. The
       second text follows the first.
 - [ ] The same in Firefox, in an Electron app and in a terminal.
+- [ ] With "Spoken symbols" on, say "first new line second" into Text Editor and into
+      a terminal. The terminal runs nothing and has it on one line.
 - [ ] The first paste asks once, and not again after restarting Yappr.
 - [ ] Say no to it. The text is on the clipboard and a notification says so.
 - [ ] Choose Shift+Insert. It pastes in Text Editor and in a terminal.

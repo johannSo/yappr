@@ -71,6 +71,24 @@ fn a_text_comes_out_the_way_you_like_it() {
 }
 
 #[test]
+fn spoken_symbols_and_numbers_are_written_once_they_are_wanted() {
+    let said = "Write to Joni at sign example dot com. New line. We need twenty-three chairs. ";
+    let mut c = Computer::new("laptop").with_model();
+    c.set("YAPPR_TEST_ENGINE", said);
+    c.start().dictate(0.6);
+    c.until_typed(said.trim());
+    c.kill();
+
+    fs::remove_file(c.root.join("typed.txt")).unwrap();
+    c.change_settings("[dictation]\nspoken_symbols = true\nnumbers = \"digits\"");
+    c.start().dictate(0.6);
+    let written = "Write to joni@example.com.\nWe need 23 chairs.";
+    c.until_typed(written);
+    let newest = c.history().remove(0).text.unwrap();
+    assert_eq!(newest.trim(), written, "the history has what was typed");
+}
+
+#[test]
 fn a_script_of_your_own_gets_the_words() {
     let mut c = Computer::new("laptop").with_model();
     let bin = c.root.join("bin");
