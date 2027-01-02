@@ -708,7 +708,9 @@ impl Phone {
                 return;
             };
             job.journal = None;
-            (job.recording.clone(), job.place)
+            let (recording, place) = (job.recording.clone(), job.place);
+            saved(inner.history.complete(id, &recording));
+            (recording, place)
         };
         if recording.length().as_secs_f64() < SHORTEST {
             self.cancel(id);
@@ -749,9 +751,9 @@ impl Phone {
         let Some(mut job) = inner.jobs.remove(&id) else {
             return;
         };
-        if let Err(problem) = &answer
-            && *problem != Problem::Cancelled
-        {
+        // Also if it says that someone cancelled it: nobody did, or the job
+        // would be gone.
+        if let Err(problem) = &answer {
             let now = self.look(&inner);
             let name = now
                 .find(job.asked.last())
@@ -780,9 +782,10 @@ impl Phone {
         }
         let text = match answer {
             Ok(text) => text.filter(|t| !t.trim().is_empty()),
-            Err(Problem::Cancelled) => return,
             Err(_) => {
                 let problem = job.problem.unwrap_or_default();
+                // There may be space by now.
+                saved(inner.history.complete(id, &job.recording));
                 saved(inner.history.change(id, |e| {
                     e.problem = Some(problem.clone());
                     e.busy = false;

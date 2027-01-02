@@ -215,6 +215,7 @@ impl Hub {
         self.view.phase != crate::view::Phase::Idle
             || self.dictation.phase() != crate::view::Phase::Idle
             || !self.jobs.is_empty()
+            || self.saving > 0
             || !self.view.retrying.is_empty()
             || self.worker.is_busy()
             || lock(&self.outside.server)

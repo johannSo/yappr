@@ -23,6 +23,10 @@ automatic tests.
       speak, into a brain until the text is there, and back. Restart the bar: the
       icon comes back. A click on it opens the window.
 - [ ] Unplug a USB microphone while speaking. What you said before arrives.
+- [ ] Restart the computer while speaking, and run `pkill -9 yappr` while speaking.
+      Each time the recording is in the History afterwards, and "Try again" works.
+- [ ] Suspend the computer while speaking and wake it up. Nothing gets stuck, and
+      what you said before is there.
 - [ ] Switch the theme on Omarchy. The window follows, the pill stays black.
 - [ ] Log out and in with "Start when I log in" on. The key works at once.
 - [ ] With Handy and one of its models on the computer, let the setup bring them.
@@ -52,6 +56,8 @@ automatic tests.
       `time yappr transcribe test.wav`, and again with
       `VK_ICD_FILENAMES=/dev/null` in front.
 - [ ] Fill the graphics memory with a game, then dictate. Text still comes.
+- [ ] Suspend it right after letting go of the key, and wake it up. The text comes,
+      or the recording is in the History. The next dictation works.
 
 **Both together**
 

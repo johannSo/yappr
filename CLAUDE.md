@@ -42,7 +42,10 @@ The first build compiles the engine (18 minutes). Install `ccache` and set
 - `app.rs` is the hub: one thread that owns all state and handles one `Event`
   after another. It publishes a `View` (`view.rs`) that the window draws.
   `app/updates.rs` is its part about updates.
-- `worker.rs` runs one transcription at a time and unloads idle models.
+- `keeper.rs` keeps a dictation on disk while it's under way and is the one that
+  writes the history (`history.rs`).
+- `worker.rs` runs one transcription at a time and unloads idle models. It also
+  replaces an engine that is stuck.
   `engine/` wraps `transcribe-cpp`: silence, splitting, language detection.
 - `recorder.rs`, `insert.rs`, `player.rs`: microphone, cursor, speakers.
 - `tray.rs` is the icon in the desktop's tray. Its pictures are in `assets/tray`.

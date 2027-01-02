@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -18,7 +18,10 @@ use yappr_core::{
         protocol::{About, Inserted, Kind, Manage, Status, Typing},
         server::{Host, InsertAnswer, Server},
     },
-    worker::{Job, Worker, fake::Fixed},
+    worker::{
+        Job, Problem, Worker,
+        fake::{Fixed, always},
+    },
 };
 use yappr_phone::{Event, Phone};
 
@@ -29,11 +32,16 @@ pub struct Desk {
     languages: Mutex<Vec<Vec<String>>>,
     /// How long typing takes.
     slow: Duration,
+    /// Says that every recording was cancelled, though nobody did that.
+    confused: AtomicBool,
 }
 
 impl Host for Desk {
     fn transcribe(&self, job: Job) {
         self.languages.lock().unwrap().push(job.languages.clone());
+        if self.confused.load(Ordering::Relaxed) {
+            return (job.answer)(Err(Problem::Cancelled));
+        }
         self.worker.submit(job);
     }
     fn prepare(&self) {}
@@ -64,12 +72,13 @@ impl Computer {
         let dir = dir.join(name);
         fs::create_dir_all(&dir).unwrap();
         let engine = Fixed::new(words, Duration::from_millis(transcribing));
-        let worker = Worker::start(Box::new(engine), Some("m".into()), Duration::from_secs(60));
+        let worker = Worker::start(always(engine), Some("m".into()), Duration::from_secs(60));
         let desk = Arc::new(Desk {
             worker,
             typed: Mutex::default(),
             languages: Mutex::default(),
             slow: Duration::from_millis(typing),
+            confused: AtomicBool::new(false),
         });
         let runtime = yappr_link::runtime().unwrap();
         let status = tokio::sync::watch::channel(Status {
@@ -115,6 +124,10 @@ impl Computer {
     pub fn let_phone_type(&self) {
         let phone = self.clients.list()[0].id.clone();
         self.clients.let_type(&phone, true).unwrap();
+    }
+
+    pub fn confuse(&self) {
+        self.desk.confused.store(true, Ordering::Relaxed);
     }
 
     pub fn turn_off(&mut self) {

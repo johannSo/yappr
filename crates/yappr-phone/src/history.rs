@@ -12,6 +12,7 @@ use std::{
 use yappr_link::{
     audio,
     files::{private_dir, write_private},
+    recording::Recording,
 };
 
 /// Shorter recordings are an accidental tap.
@@ -149,8 +150,24 @@ impl History {
             texts += usize::from(e.text.is_some());
             e.text.is_none() || texts <= MOST
         });
-        self.save()?;
+        if let Err(e) = self.save() {
+            self.entries.retain(|e| e.id != id);
+            let _ = fs::remove_file(self.file(id));
+            return Err(e);
+        }
         Ok((id, Journal(file)))
+    }
+
+    /// Writes the whole recording again if its file couldn't keep up, for
+    /// example while there was no space.
+    pub fn complete(&self, id: u64, recording: &Recording) -> Result<()> {
+        let (pcm, _) = recording.read(0, usize::MAX);
+        let saved = fs::metadata(self.file(id)).map_or(0, |m| m.len());
+        if saved == pcm.len() as u64 * 2 {
+            return Ok(());
+        }
+        let bytes: Vec<u8> = audio::to_i16(&pcm).flat_map(i16::to_le_bytes).collect();
+        write_private(&self.file(id), &bytes)
     }
 
     /// Changes an entry. The recording goes only after the text is safe.

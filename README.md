@@ -171,6 +171,10 @@ If your bar has a tray, Yappr's icon there turns into an ear while you speak and
 into a brain until the text is there. A click on it opens the window. GNOME has no
 tray of its own, so it needs an extension such as AppIndicator Support.
 
+If something goes wrong on the way to the text, the recording is in your History
+with "Try again". If Yappr or the computer is shut down while you speak, it's
+there after the next start.
+
 "Pause music and videos" in Settings does that while you speak. Whatever was
 playing goes on as soon as the recording ends. It works with every player that
 the media keys of a desktop can control, browsers included.

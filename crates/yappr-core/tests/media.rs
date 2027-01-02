@@ -15,7 +15,7 @@ use yappr_core::{
     net::identity::about_this_computer,
     paths::Paths,
     recorder::FileMicrophone,
-    worker::fake::Fixed,
+    worker::fake::{Fixed, always},
 };
 
 /// One song, and what it was told.
@@ -93,7 +93,7 @@ fn turning_it_off_or_losing_the_desktop_brings_the_music_back_at_once() {
         microphone: Box::new(FileMicrophone::new(speech.into())),
         inserter: Box::new(Nowhere),
         players: Box::new(music.clone()),
-        engine: Some(Box::new(Fixed::new("Words.", Duration::ZERO))),
+        engine: Some(always(Fixed::new("Words.", Duration::ZERO))),
         model_host: "http://127.0.0.1:9".into(),
         updater: None,
         handy: Places::from_env(),

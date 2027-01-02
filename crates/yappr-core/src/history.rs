@@ -5,8 +5,13 @@ use crate::{
     paths::{Paths, private_dir},
 };
 use anyhow::{Context, Result};
-use rusqlite::{Connection, OptionalExtension, Row, params};
-use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, params};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    time::UNIX_EPOCH,
+};
 
 /// Recordings kept for playing, besides those of failed dictations.
 const RECORDINGS: usize = 10;
@@ -34,48 +39,142 @@ pub struct Deleted {
 pub struct History {
     db: Connection,
     recordings: PathBuf,
+    away: bool,
+}
+
+fn create(db: &Connection) -> rusqlite::Result<()> {
+    db.execute_batch(
+        "CREATE TABLE dictation (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             created INTEGER NOT NULL,
+             seconds REAL NOT NULL,
+             text TEXT,
+             problem TEXT,
+             recording INTEGER NOT NULL DEFAULT 0
+         );
+         CREATE TABLE speed (
+             model TEXT NOT NULL,
+             processor TEXT NOT NULL,
+             realtime REAL NOT NULL,
+             PRIMARY KEY (model, processor)
+         );
+         PRAGMA user_version = 1;",
+    )
+}
+
+/// Recordings that a new list doesn't know are from one that is gone. They are
+/// still good.
+fn take_over(db: &Connection, recordings: &Path) -> Result<()> {
+    for file in fs::read_dir(recordings)?.flatten() {
+        let file = file.path();
+        let id: Option<i64> = file
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.parse().ok());
+        let Some(id) = id.filter(|_| file.extension().is_some_and(|e| e == "wav")) else {
+            continue;
+        };
+        let pcm = match audio::read_wav(&file) {
+            Ok(pcm) => pcm,
+            Err(e) => {
+                log::warn!("a recording can't be taken over: {e:#}");
+                continue;
+            }
+        };
+        let created = fs::metadata(&file)?
+            .modified()?
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |t| t.as_secs() as i64);
+        db.execute(
+            "INSERT INTO dictation (id, created, seconds, problem, recording)
+             VALUES (?, ?, ?, 'the history was damaged', 1)",
+            params![id, created, audio::seconds(pcm.len())],
+        )?;
+    }
+    Ok(())
 }
 
 const COLUMNS: &str = "id, created, seconds, text, problem, recording";
 
 impl History {
     pub fn open(paths: &Paths) -> Result<Self> {
+        let history = match Self::connect(paths) {
+            Err(e) if is_damaged(&e) => {
+                log::error!("the history is damaged and starts anew: {e:#}");
+                Self::start_over(paths)?
+            }
+            history => history?,
+        };
+        // Untidy files are no reason not to start.
+        if let Err(e) = history.sweep() {
+            log::warn!("the recordings can't be sorted out: {e:#}");
+        }
+        Ok(history)
+    }
+
+    /// An empty one that keeps nothing if the real one can't be opened, for
+    /// example because the disk is full. Without it nobody could dictate.
+    pub fn open_or_away(paths: &Paths) -> Result<Self> {
+        Self::open(paths).or_else(|e| {
+            log::error!("it goes on without the history: {e:#}");
+            let db = Connection::open_in_memory()?;
+            create(&db)?;
+            Ok(Self {
+                db,
+                recordings: paths.recordings(),
+                away: true,
+            })
+        })
+    }
+
+    /// Whether this only stands in for the real one.
+    pub fn is_away(&self) -> bool {
+        self.away
+    }
+
+    /// Sets a damaged list aside.
+    fn start_over(paths: &Paths) -> Result<Self> {
+        let path = paths.database();
+        for end in ["", "-wal", "-shm"] {
+            let named = |stem: &str| path.with_file_name(format!("{stem}{end}"));
+            match fs::rename(named("yappr.db"), named("yappr-damaged.db")) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
+        }
+        Self::connect(paths)
+    }
+
+    fn connect(paths: &Paths) -> Result<Self> {
         let path = paths.database();
         let db =
             Connection::open(&path).with_context(|| format!("can't open {}", path.display()))?;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
         db.pragma_update(None, "journal_mode", "WAL")?;
         db.pragma_update(None, "secure_delete", "ON")?;
-        db.busy_timeout(std::time::Duration::from_secs(5))?;
         let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version < 1 {
-            db.execute_batch(
-                "BEGIN;
-                 CREATE TABLE dictation (
-                     id INTEGER PRIMARY KEY AUTOINCREMENT,
-                     created INTEGER NOT NULL,
-                     seconds REAL NOT NULL,
-                     text TEXT,
-                     problem TEXT,
-                     recording INTEGER NOT NULL DEFAULT 0
-                 );
-                 CREATE TABLE speed (
-                     model TEXT NOT NULL,
-                     processor TEXT NOT NULL,
-                     realtime REAL NOT NULL,
-                     PRIMARY KEY (model, processor)
-                 );
-                 PRAGMA user_version = 1;
-                 COMMIT;",
-            )?;
-        }
         private_dir(&paths.recordings())?;
-        let history = Self {
+        if version < 1 {
+            // Both or nothing: tidying up deletes recordings that aren't listed.
+            let change = db.unchecked_transaction()?;
+            create(&db)?;
+            take_over(&db, &paths.recordings())?;
+            change.commit()?;
+        }
+        // Finds out now whether the list can be read and written at all. If
+        // not, it stays like that until it's opened again.
+        db.query_row("SELECT COUNT(text) FROM dictation", [], |_| Ok(()))?;
+        db.busy_timeout(std::time::Duration::ZERO)?;
+        match db.execute_batch("BEGIN IMMEDIATE; ROLLBACK") {
+            Err(e) if e.sqlite_error_code() == Some(ErrorCode::DatabaseBusy) => {}
+            result => result?,
+        }
+        db.busy_timeout(std::time::Duration::from_secs(5))?;
+        Ok(Self {
             db,
             recordings: paths.recordings(),
-        };
-        history.sweep()?;
-        Ok(history)
+            away: false,
+        })
     }
 
     /// Reads along while Yappr itself has the history open.
@@ -84,21 +183,22 @@ impl History {
         Ok(Self {
             db: Connection::open_with_flags(paths.database(), flags)?,
             recordings: paths.recordings(),
+            away: false,
         })
     }
 
     fn recording_path(&self, id: i64) -> PathBuf {
-        self.recordings.join(format!("{id}.wav"))
+        recording_path(&self.recordings, id)
     }
 
-    /// Adds a finished dictation. With `keep` off nothing is stored.
-    pub fn add(&self, created: i64, pcm: &[f32], text: &str, keep: bool) -> Result<Option<i64>> {
-        if !keep {
-            return Ok(None);
-        }
+    /// Adds a finished dictation.
+    pub fn add(&self, created: i64, pcm: &[f32], text: &str) -> Result<i64> {
         let id = self.insert(created, pcm, Some(text), None)?;
-        self.prune()?;
-        Ok(Some(id))
+        // It is in there. An error would have it added a second time.
+        if let Err(e) = self.prune() {
+            log::warn!("old recordings can't be deleted: {e:#}");
+        }
+        Ok(id)
     }
 
     /// Keeps a recording that couldn't be transcribed, whatever the settings
@@ -176,7 +276,9 @@ impl History {
     }
 
     /// A complete copy of the list, without the recordings.
-    pub fn copy_to(&self, file: &std::path::Path) -> Result<()> {
+    pub fn copy_to(&self, file: &Path) -> Result<()> {
+        // An empty copy could replace the real one later.
+        anyhow::ensure!(!self.away, "the history can't be opened");
         self.db
             .execute("VACUUM INTO ?1", [file.to_string_lossy()])
             .context("the history can't be backed up")?;
@@ -208,7 +310,7 @@ impl History {
     }
 
     pub fn recording(&self, id: i64) -> Result<Vec<f32>> {
-        audio::read_wav(&self.recording_path(id))
+        read_recording(&self.recordings, id)
     }
 
     pub fn delete(&self, id: i64) -> Result<Option<Deleted>> {
@@ -248,6 +350,7 @@ impl History {
     /// Deletes everything, including failed dictations.
     pub fn clear(&self) -> Result<()> {
         self.db.execute("DELETE FROM dictation", [])?;
+        self.forget_damaged();
         self.sweep()
     }
 
@@ -255,7 +358,22 @@ impl History {
     pub fn clear_transcribed(&self) -> Result<()> {
         self.db
             .execute("DELETE FROM dictation WHERE text IS NOT NULL", [])?;
+        self.forget_damaged();
         self.sweep()
+    }
+
+    /// The list that was set aside still has texts in it.
+    fn forget_damaged(&self) {
+        for end in ["", "-wal", "-shm"] {
+            let path = self
+                .recordings
+                .with_file_name(format!("yappr-damaged.db{end}"));
+            if let Err(e) = fs::remove_file(path)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                log::warn!("the damaged history can't be deleted: {e}");
+            }
+        }
     }
 
     /// Drops all but the newest recordings of successful dictations.
@@ -317,6 +435,23 @@ impl History {
     }
 }
 
+fn recording_path(folder: &Path, id: i64) -> PathBuf {
+    folder.join(format!("{id}.wav"))
+}
+
+/// Without the list, for whoever can't wait for it.
+pub fn read_recording(folder: &Path, id: i64) -> Result<Vec<f32>> {
+    audio::read_wav(&recording_path(folder, id))
+}
+
+fn is_damaged(e: &anyhow::Error) -> bool {
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+    let code = e
+        .downcast_ref::<rusqlite::Error>()
+        .and_then(rusqlite::Error::sqlite_error_code);
+    matches!(code, Some(DatabaseCorrupt | NotADatabase))
+}
+
 fn read(row: &Row) -> rusqlite::Result<Entry> {
     Ok(Entry {
         id: row.get(0)?,
@@ -352,7 +487,7 @@ mod tests {
         let (_temp, h) = open();
         let failed = h.add_failed(0, &pcm(), "Desktop is off").unwrap();
         for n in 1..=14 {
-            h.add(n, &pcm(), &format!("number {n}"), true).unwrap();
+            h.add(n, &pcm(), &format!("number {n}")).unwrap();
         }
         let all = h.list("", 100).unwrap();
         assert_eq!(all.len(), 15);
@@ -366,7 +501,7 @@ mod tests {
     #[test]
     fn deleting_can_be_undone_with_text_and_recording() {
         let (_temp, h) = open();
-        let id = h.add(5, &pcm(), "Grüße", true).unwrap().unwrap();
+        let id = h.add(5, &pcm(), "Grüße").unwrap();
         let before = h.get(id).unwrap();
         let deleted = h.delete(id).unwrap().unwrap();
         assert_eq!((h.get(id).unwrap(), files(&h)), (None, 0));
@@ -379,7 +514,6 @@ mod tests {
     #[test]
     fn with_history_off_only_failed_dictations_stay() {
         let (_temp, h) = open();
-        assert_eq!(h.add(1, &pcm(), "gone", false).unwrap(), None);
         let id = h.add_failed(2, &pcm(), "no").unwrap();
         assert_eq!(h.list("", 9).unwrap().len(), 1);
         h.resolve(id, "worked", false).unwrap();
@@ -401,7 +535,7 @@ mod tests {
     #[test]
     fn turning_history_off_keeps_failed_dictations() {
         let (_temp, h) = open();
-        h.add(1, &pcm(), "done", true).unwrap();
+        h.add(1, &pcm(), "done").unwrap();
         h.add_failed(2, &pcm(), "no").unwrap();
         h.clear_transcribed().unwrap();
         assert_eq!((h.list("", 9).unwrap().len(), files(&h)), (1, 1));
@@ -412,8 +546,8 @@ mod tests {
     #[test]
     fn searching_ignores_case_in_every_language() {
         let (_temp, h) = open();
-        h.add(1, &pcm(), "Über 100% Ärger", true).unwrap();
-        h.add(2, &pcm(), "something else", true).unwrap();
+        h.add(1, &pcm(), "Über 100% Ärger").unwrap();
+        h.add(2, &pcm(), "something else").unwrap();
         for (search, hits) in [
             ("über", 1),
             ("ÄRGER", 1),
@@ -429,12 +563,53 @@ mod tests {
     #[test]
     fn stray_and_missing_recordings_are_sorted_out_on_opening() {
         let (temp, h) = open();
-        let id = h.add(1, &pcm(), "x", true).unwrap().unwrap();
+        let id = h.add(1, &pcm(), "x").unwrap();
         fs::remove_file(h.recording_path(id)).unwrap();
         fs::write(h.recording_path(77), "stray").unwrap();
         drop(h);
         let h = History::open(&temp.paths()).unwrap();
         assert!(!h.get(id).unwrap().unwrap().has_recording);
         assert_eq!(files(&h), 0);
+    }
+
+    #[test]
+    fn what_cant_be_tidied_is_no_reason_not_to_open() {
+        let (temp, h) = open();
+        h.add(1, &pcm(), "hi").unwrap();
+        fs::create_dir(h.recordings.join("99.wav")).unwrap();
+        drop(h);
+        let h = History::open(&temp.paths()).unwrap();
+        assert_eq!(h.count().unwrap(), 1);
+    }
+
+    #[test]
+    fn a_damaged_history_is_set_aside_and_the_recordings_stay() {
+        let (temp, h) = open();
+        let id = h.add_failed(1, &pcm(), "no").unwrap();
+        drop(h);
+        let paths = temp.paths();
+        fs::write(paths.database(), "nothing that belongs here".repeat(99)).unwrap();
+        let h = History::open(&paths).unwrap();
+        let all = h.list("", 9).unwrap();
+        assert_eq!((all.len(), all[0].id), (1, id));
+        assert!(all[0].has_recording && all[0].created > 1_700_000_000);
+        assert_eq!(h.recording(id).unwrap().len(), pcm().len());
+        assert!(paths.data.join("yappr-damaged.db").exists());
+        // From here on it's one like any other.
+        assert!(h.add(2, &pcm(), "hi").unwrap() > id);
+        h.clear().unwrap();
+        assert!(!paths.data.join("yappr-damaged.db").exists());
+    }
+
+    /// As if there was no space for a new list after the damaged one was moved.
+    #[test]
+    fn without_a_list_the_recordings_are_taken_over_and_not_deleted() {
+        let (temp, h) = open();
+        let id = h.add_failed(1, &pcm(), "no").unwrap();
+        drop(h);
+        fs::remove_file(temp.paths().database()).unwrap();
+        let h = History::open(&temp.paths()).unwrap();
+        assert!(h.get(id).unwrap().is_some_and(|e| e.has_recording));
+        assert_eq!(h.recording(id).unwrap().len(), pcm().len());
     }
 }

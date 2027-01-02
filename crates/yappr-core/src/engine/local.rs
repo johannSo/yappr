@@ -29,6 +29,8 @@ pub struct LocalEngine {
     loaded: Option<(String, LoadedModel)>,
     /// Models that failed on the graphics card since the app started.
     not_on_gpu: HashSet<String>,
+    /// Another engine got stuck, and that is the graphics driver's doing.
+    never_on_gpu: bool,
 }
 
 impl LocalEngine {
@@ -41,7 +43,17 @@ impl LocalEngine {
             detector: None,
             loaded: None,
             not_on_gpu: HashSet::new(),
+            never_on_gpu: false,
         }
+    }
+
+    pub fn without_gpu(mut self) -> Self {
+        self.never_on_gpu = true;
+        self
+    }
+
+    fn may_use_gpu(&self, model: &Model) -> bool {
+        !self.never_on_gpu && !self.not_on_gpu.contains(&model.id) && gpu().is_some()
     }
 
     fn find(&self, id: &str) -> Result<&'static Model, EngineError> {
@@ -59,7 +71,7 @@ impl LocalEngine {
     }
 
     fn choose(&self, model: &Model) -> Processor {
-        if self.not_on_gpu.contains(&model.id) || gpu().is_none() || !self.fits_gpu(model) {
+        if !self.may_use_gpu(model) || !self.fits_gpu(model) {
             return Processor::Cpu;
         }
         match (
@@ -192,7 +204,7 @@ impl Engine for LocalEngine {
     fn measure(&mut self, model: &str, cancel: &CancelToken) -> Result<(), EngineError> {
         let model = self.find(model)?;
         let mut processors = vec![Processor::Cpu];
-        if gpu().is_some() && !self.not_on_gpu.contains(&model.id) {
+        if self.may_use_gpu(model) {
             processors.push(Processor::Gpu);
         }
         let once = audio::parse_wav(SAMPLE).map_err(|e| EngineError::Failed(e.to_string()))?;

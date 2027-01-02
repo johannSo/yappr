@@ -152,6 +152,38 @@ fn a_crash_leaves_nothing_in_the_way() {
 }
 
 #[test]
+fn what_was_said_survives_the_end_of_the_program() {
+    let mut c = Computer::new("laptop").with_model();
+    c.set("YAPPR_TEST_ENGINE_SECONDS", "30");
+    // While someone speaks, and then while the engine works on it.
+    for (count, stops) in [(1, false), (2, true)] {
+        c.start().run(&["start"]);
+        c.until_status("recording");
+        wait(0.8);
+        if stops {
+            c.run(&["stop"]);
+            c.until_status("transcribing");
+        }
+        c.kill();
+        c.start();
+        assert_eq!(c.history().len(), count);
+        c.kill();
+    }
+    c.start().run(&["start"]);
+    c.until_status("recording");
+    wait(0.8);
+    c.run(&["quit"]);
+    assert!(c.wait_for_exit());
+    c.start();
+    let kept = c.history();
+    assert_eq!(kept.len(), 3);
+    for entry in kept {
+        assert!(entry.has_recording && entry.problem.is_some(), "{entry:?}");
+    }
+    assert_eq!(c.typed(), "");
+}
+
+#[test]
 fn a_pulled_microphone_keeps_what_was_said() {
     let mut c = Computer::new("laptop").with_model();
     let clip = c.root.join("clip-unplugged.wav");

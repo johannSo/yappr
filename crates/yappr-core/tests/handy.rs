@@ -16,7 +16,7 @@ use yappr_core::{
     paths::Paths,
     recorder::FileMicrophone,
     settings::{Press, Settings},
-    worker::fake::Fixed,
+    worker::fake::{Fixed, always},
 };
 
 struct Nowhere;
@@ -54,7 +54,7 @@ fn start(root: &Path) -> App {
         microphone: Box::new(FileMicrophone::default()),
         inserter: Box::new(Nowhere),
         players: Box::new(Bus::default()),
-        engine: Some(Box::new(Fixed::new("words", Duration::ZERO))),
+        engine: Some(always(Fixed::new("words", Duration::ZERO))),
         model_host: "http://127.0.0.1:1".into(),
         updater: None,
         handy: Places::from_env(),

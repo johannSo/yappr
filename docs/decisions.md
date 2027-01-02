@@ -84,6 +84,32 @@ They are in the git history before 1.0. `data/` is untouched.
   desktop to the next.
 - A recording can be at most 30 minutes, also from the settings file, because
   that is what a sharing computer accepts.
+- **A recording is in a file from its first moment,** as on the phone, because the
+  computer or Yappr can stop at any time. The file goes away once the text is at
+  the cursor or in the history, also with the history off. What is left over at
+  the next start goes into the history as a failed dictation, never to the
+  cursor. After a power cut the last seconds may be missing: nothing forces them
+  onto the disk.
+- **One thread writes the history** (`keeper.rs`). A full disk or a history that
+  another program has locked doesn't hold up the text. What couldn't be saved is
+  tried again every 10 seconds.
+- **A damaged history is set aside** as `yappr-damaged.db`, and the recordings are
+  taken over into a new one. Emptying the history deletes the damaged one too.
+- **If the history can't be opened at all,** Yappr starts without it and looks for
+  it every 10 seconds. No update is installed meanwhile: it needs a copy first.
+- **An engine that crashes** fails only the dictation it was working on, as long as
+  the crash can be caught. One that ends the whole program leaves the recording in
+  its file.
+- **An engine that is stuck** can't be stopped, only left alone. After 3 minutes
+  plus 20 times the length of the recording another one takes over, on the
+  processor until Yappr is restarted, because graphics drivers are the likely
+  reason. Its memory stays taken until then. The limit is generous: giving up on a
+  slow engine that works would be worse.
+- **A microphone that doesn't close** within 25 seconds is no longer waited for. The
+  text comes from what it has heard so far.
+- **A microphone that delivers nothing** while someone holds the key for 1.5 seconds
+  or longer gets a notice. One that delivers silence doesn't: it may be muted, or
+  nobody spoke.
 - **Pausing music and videos** is off at first. Players are reached through MPRIS
   on the session's D-Bus, only with "Pause" and "Play" and never with
   "PlayPause", which can start something. It never asks what is playing.
@@ -172,6 +198,9 @@ They are in the git history before 1.0. `data/` is untouched.
 - A client answers a lost connection within 12 seconds. A dictation gives up on
   connecting after 2 seconds, and waits 60 seconds plus ten times its length for
   the text.
+- If the connection ends three times over the same finished recording, it's given
+  up. The recording may be what crashes the other computer, and it would be sent
+  again forever.
 - If the desktop is known to be off and this computer may step in, it starts at
   once and says so on the pill.
 
@@ -199,7 +228,8 @@ They are in the git history before 1.0. `data/` is untouched.
   faster than the finger.
 - **A recording is in a file from its first moment** and only goes away once its
   text is saved, because Android may end the app at any time. One that was cut
-  off that way waits in the History.
+  off that way waits in the History. If there was no space for a moment, the file
+  is written again from memory when the recording ends or fails.
 - **Text for the computer comes to the phone first.** Only then does the phone ask
   the computer to type it, once. If the answer gets lost, the text may be there or
   not, so it's copied on the phone and the phone says to look. The computer also

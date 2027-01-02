@@ -4,6 +4,7 @@
 use crate::engine::{CancelToken, EngineError, Processor};
 use std::{
     collections::{HashMap, VecDeque},
+    panic::{AssertUnwindSafe, catch_unwind},
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
@@ -26,6 +27,10 @@ pub trait Engine: Send {
     /// Finds out how fast `model` is here, unless that is known.
     fn measure(&mut self, model: &str, cancel: &CancelToken) -> Result<(), EngineError>;
 }
+
+/// Makes the engine, and another one if the first gets stuck. The question is
+/// how many got stuck already.
+pub type Engines = Box<dyn FnMut(usize) -> Box<dyn Engine> + Send>;
 
 impl From<EngineError> for Problem {
     fn from(e: EngineError) -> Self {
@@ -96,6 +101,25 @@ pub const LONGEST_QUEUE: usize = 16;
 /// Of these, places that only this computer's own dictations get.
 const RESERVED: usize = 4;
 
+/// An engine that needs longer than this, and than the recording's length
+/// `TIMES_LONGER`, won't come back. Both are far beyond what the slowest
+/// computer needs, because giving up on one that still works would be worse.
+const PATIENCE: Duration = Duration::from_secs(180);
+const TIMES_LONGER: u32 = 20;
+/// Loading and measuring count as a recording of this length. They can read a
+/// large model from a slow disk twice.
+const LOADING: Duration = Duration::from_secs(10);
+
+type OnAnswer = Box<dyn FnOnce(Answer) + Send>;
+
+/// What the engine is doing right now.
+struct Running {
+    /// It's stuck if it is still doing it then.
+    until: Instant,
+    /// For a dictation.
+    waiting: Option<(OnAnswer, CancelToken)>,
+}
+
 #[derive(Default)]
 struct State {
     jobs: VecDeque<Job>,
@@ -107,9 +131,20 @@ struct State {
     /// How long the model stays in memory unused.
     idle: Duration,
     quit: bool,
-    busy: bool,
+    running: Option<Running>,
     /// Running right now, if it can be put off.
     measuring: Option<CancelToken>,
+    /// How many engines got stuck. The thread of an earlier one has nothing
+    /// more to say, should it ever come back.
+    stuck: usize,
+    patience: Duration,
+}
+
+impl State {
+    fn begin(&mut self, length: Duration, waiting: Option<(OnAnswer, CancelToken)>) {
+        let until = Instant::now() + self.patience + length * TIMES_LONGER;
+        self.running = Some(Running { until, waiting });
+    }
 }
 
 struct Shared {
@@ -128,19 +163,21 @@ pub struct Worker(Arc<Shared>);
 
 impl Worker {
     /// `idle` is how long the model stays in memory unused.
-    pub fn start(engine: Box<dyn Engine>, model: Option<String>, idle: Duration) -> Self {
+    pub fn start(mut engines: Engines, model: Option<String>, idle: Duration) -> Self {
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 model,
                 idle,
+                patience: PATIENCE,
                 ..Default::default()
             }),
             wake: Condvar::new(),
         });
-        let worker = shared.clone();
+        work(shared.clone(), engines(0), 0);
+        let watched = shared.clone();
         std::thread::Builder::new()
-            .name("transcribe".into())
-            .spawn(move || run(&worker, engine))
+            .name("watch the engine".into())
+            .spawn(move || watch(&watched, engines))
             .expect("a thread can be started");
         Self(shared)
     }
@@ -190,12 +227,20 @@ impl Worker {
     }
 
     pub fn use_model(&self, model: Option<String>) {
+        let mut left = VecDeque::new();
         self.change(|s| {
             if s.model != model {
                 s.model = model;
                 s.unload = true;
             }
+            if s.model.is_none() {
+                left = std::mem::take(&mut s.jobs);
+            }
         });
+        // Nobody would ever come for them.
+        for job in left {
+            (job.answer)(Err(Problem::NoModel));
+        }
     }
 
     /// From now on, an unused model stays in memory for this long.
@@ -216,7 +261,8 @@ impl Worker {
     /// Whether anything is being transcribed or waits for it.
     pub fn is_busy(&self) -> bool {
         let state = self.0.lock();
-        state.busy || !state.jobs.is_empty()
+        let working = state.running.as_ref().is_some_and(|r| r.waiting.is_some());
+        working || !state.jobs.is_empty()
     }
 
     pub fn quit(&self) {
@@ -239,45 +285,61 @@ impl Transcriber for Worker {
     }
 }
 
+/// What the engine needs for one dictation. Its answer stays with [`Running`].
+struct Speech {
+    pcm: Arc<Vec<f32>>,
+    languages: Vec<String>,
+    cancel: CancelToken,
+}
+
 enum Task {
-    Job(Job, String),
+    Job(Speech, String),
     Load(String),
     Measure(String, CancelToken),
     Unload,
     Quit,
 }
 
-fn next(shared: &Shared, loaded: bool) -> Task {
+fn next(shared: &Shared, number: usize, loaded: bool) -> Task {
     let mut state = shared.lock();
-    state.busy = false;
+    if state.stuck != number {
+        return Task::Quit;
+    }
+    state.running = None;
     state.measuring = None;
     let since = Instant::now();
-    loop {
+    let task = loop {
         if state.quit {
             return Task::Quit;
         }
         if std::mem::take(&mut state.unload) {
-            return Task::Unload;
+            break Task::Unload;
         }
         if let Some(model) = state.model.clone() {
             if let Some(job) = state.jobs.pop_front() {
-                state.busy = true;
                 state.prepare = false;
-                return Task::Job(job, model);
+                let length = Duration::from_secs_f64(crate::audio::seconds(job.pcm.len()));
+                state.begin(length, Some((job.answer, job.cancel.clone())));
+                let speech = Speech {
+                    pcm: job.pcm,
+                    languages: job.languages,
+                    cancel: job.cancel,
+                };
+                break Task::Job(speech, model);
             }
             if std::mem::take(&mut state.prepare) {
-                return Task::Load(model);
+                break Task::Load(model);
             }
         }
         if let Some(model) = state.measure.pop_front() {
             let cancel = CancelToken::new();
             state.measuring = Some(cancel.clone());
-            return Task::Measure(model, cancel);
+            break Task::Measure(model, cancel);
         }
         state = if loaded {
             let left = state.idle.saturating_sub(since.elapsed());
             if left.is_zero() {
-                return Task::Unload;
+                break Task::Unload;
             }
             shared
                 .wake
@@ -290,37 +352,113 @@ fn next(shared: &Shared, loaded: bool) -> Task {
                 .wait(state)
                 .unwrap_or_else(PoisonError::into_inner)
         };
+    };
+    if state.running.is_none() {
+        state.begin(LOADING, None);
+    }
+    drop(state);
+    // Whoever watches has to know until when.
+    shared.wake.notify_all();
+    task
+}
+
+/// Waits for an engine that is stuck, for example in a graphics driver. It
+/// can't be stopped, only left alone, so another one takes its place.
+fn watch(shared: &Arc<Shared>, mut engines: Engines) {
+    let mut state = shared.lock();
+    while !state.quit {
+        let until = state.running.as_ref().map(|r| r.until);
+        let left = until.map(|t| t.saturating_duration_since(Instant::now()));
+        state = match left {
+            None => shared
+                .wake
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner),
+            Some(left) if !left.is_zero() => {
+                shared
+                    .wake
+                    .wait_timeout(state, left)
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0
+            }
+            Some(_) => {
+                state.stuck += 1;
+                let number = state.stuck;
+                let running = state.running.take();
+                state.measuring = None;
+                drop(state);
+                log::error!("the engine is stuck; starting another one");
+                work(shared.clone(), engines(number), number);
+                if let Some((answer, cancel)) = running.and_then(|r| r.waiting) {
+                    cancel.cancel();
+                    answer(Err(Problem::Failed));
+                }
+                shared.lock()
+            }
+        };
     }
 }
 
-fn run(shared: &Shared, mut engine: Box<dyn Engine>) {
+fn work(shared: Arc<Shared>, engine: Box<dyn Engine>, number: usize) {
+    std::thread::Builder::new()
+        .name("transcribe".into())
+        .spawn(move || run(&shared, engine, number))
+        .expect("a thread can be started");
+}
+
+/// A crash is only an error. Otherwise it would end the thread, and everyone
+/// would wait forever.
+fn guarded<T>(
+    engine: &mut Box<dyn Engine>,
+    f: impl FnOnce(&mut dyn Engine) -> Result<T, EngineError>,
+) -> Result<T, EngineError> {
+    catch_unwind(AssertUnwindSafe(|| f(engine.as_mut()))).unwrap_or_else(|_| {
+        // Whatever it had loaded may be in an odd state.
+        let _ = catch_unwind(AssertUnwindSafe(|| engine.unload()));
+        Err(EngineError::Failed("it crashed".into()))
+    })
+}
+
+fn run(shared: &Shared, mut engine: Box<dyn Engine>, number: usize) {
     let mut loaded = false;
     loop {
-        match next(shared, loaded) {
+        match next(shared, number, loaded) {
             Task::Job(job, model) => {
                 let answer = if job.cancel.is_cancelled() {
                     Err(Problem::Cancelled)
                 } else {
-                    engine
-                        .transcribe(&model, &job.pcm, &job.languages, &job.cancel)
-                        .map_err(|e| {
-                            if !matches!(e, EngineError::Cancelled) {
-                                log::error!("transcribing failed: {e}");
-                            }
-                            e.into()
-                        })
+                    guarded(&mut engine, |e| {
+                        e.transcribe(&model, &job.pcm, &job.languages, &job.cancel)
+                    })
+                    .map_err(|e| {
+                        if !matches!(e, EngineError::Cancelled) {
+                            log::error!("transcribing failed: {e}");
+                        }
+                        e.into()
+                    })
                 };
                 loaded = true;
-                (job.answer)(answer);
+                let waiting = {
+                    let mut state = shared.lock();
+                    if state.stuck != number {
+                        // It was given up, and someone else has the word now.
+                        return;
+                    }
+                    let running = state.running.as_mut();
+                    running.and_then(|r| r.waiting.take())
+                };
+                if let Some((tell, _)) = waiting {
+                    tell(answer);
+                }
             }
-            Task::Load(model) => match engine.load(&model) {
+            Task::Load(model) => match guarded(&mut engine, |e| e.load(&model)) {
                 Ok(()) => loaded = true,
                 // The dictation itself will report it.
                 Err(e) => log::warn!("{model} can't be loaded: {e}"),
             },
             Task::Measure(model, cancel) => {
                 loaded = true;
-                match engine.measure(&model, &cancel) {
+                match guarded(&mut engine, |e| e.measure(&model, &cancel)) {
                     // Someone started dictating. Later, then.
                     Err(EngineError::Cancelled) => shared.lock().measure.push_back(model),
                     Err(e) => log::warn!("{model} can't be measured: {e}"),
@@ -328,7 +466,13 @@ fn run(shared: &Shared, mut engine: Box<dyn Engine>) {
                 }
             }
             Task::Unload => {
-                engine.unload();
+                let unloaded = guarded(&mut engine, |e| {
+                    e.unload();
+                    Ok(())
+                });
+                if let Err(e) = unloaded {
+                    log::warn!("the model can't be unloaded: {e}");
+                }
                 loaded = false;
             }
             Task::Quit => return,
@@ -341,10 +485,16 @@ pub mod fake {
     use super::*;
 
     /// Answers with a fixed text, after a while.
+    #[derive(Clone)]
     pub struct Fixed {
         pub text: String,
         pub takes: Duration,
         pub log: Arc<Mutex<Vec<String>>>,
+    }
+
+    /// The same engine every time.
+    pub fn always(engine: impl Engine + Clone + 'static) -> Engines {
+        Box::new(move |_| Box::new(engine.clone()))
     }
 
     impl Fixed {
@@ -416,7 +566,7 @@ mod tests {
         let log = engine.log.clone();
         let idle = Duration::from_millis(idle);
         (
-            Worker::start(Box::new(engine), model.map(str::to_owned), idle),
+            Worker::start(fake::always(engine), model.map(str::to_owned), idle),
             log,
         )
     }
@@ -510,6 +660,73 @@ mod tests {
         wait_for(&log, "load m");
         worker.unload_after(Duration::from_millis(20));
         wait_for(&log, "unload");
+    }
+
+    #[test]
+    fn a_stuck_engine_is_replaced_and_nobody_waits_forever() {
+        /// Only the first one gets stuck.
+        #[derive(Clone)]
+        struct Stuck(mpsc::Sender<()>, usize);
+        impl Engine for Stuck {
+            fn load(&mut self, _: &str) -> Result<(), EngineError> {
+                Ok(())
+            }
+            fn transcribe(
+                &mut self,
+                _: &str,
+                _: &[f32],
+                _: &[String],
+                cancel: &CancelToken,
+            ) -> Result<Option<String>, EngineError> {
+                if self.1 == 0 {
+                    while !cancel.is_cancelled() {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    // It comes back after all, much too late.
+                    std::thread::sleep(Duration::from_millis(100));
+                    self.0.send(()).unwrap();
+                }
+                Ok(Some(format!("from {}", self.1)))
+            }
+            fn unload(&mut self) {}
+            fn measure(&mut self, _: &str, _: &CancelToken) -> Result<(), EngineError> {
+                Ok(())
+            }
+        }
+        let (back, came_back) = mpsc::channel();
+        let worker = Worker::start(
+            Box::new(move |n| Box::new(Stuck(back.clone(), n))),
+            Some("m".into()),
+            Duration::from_secs(60),
+        );
+        worker.change(|s| s.patience = Duration::ZERO);
+        let (tx, rx) = mpsc::channel();
+        let soon = Duration::from_secs(10);
+        worker.submit(job(&tx, 0).0);
+        worker.submit(job(&tx, 1).0);
+        // A tenth of a second of sound, so two seconds.
+        assert_eq!(rx.recv_timeout(soon).unwrap(), (0, Err(Problem::Failed)));
+        let second = rx.recv_timeout(soon).unwrap();
+        assert_eq!(second, (1, Ok(Some("from 1".into()))));
+        came_back.recv_timeout(soon).unwrap();
+        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
+        assert!(!worker.is_busy());
+    }
+
+    #[test]
+    fn without_a_model_any_more_nobody_is_left_waiting() {
+        let (worker, log) = start("hi", 300, Some("m"), 60_000);
+        let (tx, rx) = mpsc::channel();
+        worker.submit(job(&tx, 0).0);
+        wait_for(&log, "transcribe m");
+        worker.submit(job(&tx, 1).0);
+        worker.use_model(None);
+        let mut answers: Vec<_> = (0..2)
+            .map(|_| rx.recv_timeout(Duration::from_secs(5)).unwrap())
+            .collect();
+        answers.sort_by_key(|(n, _)| *n);
+        assert_eq!(answers[0].1, Ok(Some("hi".into())));
+        assert_eq!(answers[1].1, Err(Problem::NoModel));
     }
 
     #[test]

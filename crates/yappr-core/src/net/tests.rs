@@ -11,7 +11,10 @@ use crate::{
     engine::CancelToken,
     paths::testing::Temp,
     recording::Recording,
-    worker::{Answer, Job, Problem, Request, Transcriber, Worker, fake::Fixed},
+    worker::{
+        Answer, Job, Problem, Request, Transcriber, Worker,
+        fake::{Fixed, always},
+    },
 };
 use std::{
     net::{IpAddr, Ipv4Addr},
@@ -70,7 +73,7 @@ impl Desktop {
     fn new(text: &str, takes: u64) -> Self {
         let engine = Fixed::new(text, Duration::from_millis(takes));
         let log = engine.log.clone();
-        let worker = Worker::start(Box::new(engine), Some("m".into()), Duration::from_secs(60));
+        let worker = Worker::start(always(engine), Some("m".into()), Duration::from_secs(60));
         let mut desktop = Self {
             temp: Temp::new(),
             runtime: super::runtime().unwrap(),
@@ -439,6 +442,26 @@ fn a_connection_lost_while_recording_does_not_lose_anything() {
 #[test]
 fn a_connection_lost_while_transcribing_does_not_lose_anything() {
     pulled_cable(Duration::from_millis(500), Duration::from_millis(300));
+}
+
+/// A recording that crashes the other computer would do so every time.
+#[test]
+fn a_connection_that_is_lost_again_and_again_is_given_up() {
+    let (mut desktop, laptop) = together("hi", 60_000);
+    let (answer, _) = laptop.dictate(&Recording::complete(speech()));
+    let mut lost = 0;
+    let given_up = loop {
+        std::thread::sleep(Duration::from_millis(300));
+        desktop.turn_off();
+        lost += 1;
+        desktop.turn_on();
+        if let Ok(answer) = answer.recv_timeout(Duration::from_millis(200)) {
+            break answer;
+        }
+        assert!(lost < 6, "it is still being sent");
+        laptop.wait_for(Link::Connected);
+    };
+    assert_eq!((given_up, lost), (Err(Problem::Unreachable), 3));
 }
 
 #[test]

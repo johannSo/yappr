@@ -29,7 +29,7 @@ use yappr_core::{
     paths::Paths,
     recorder::{FileMicrophone, Microphone, SystemMicrophone},
     update::{Times, Updater, install::Installed, release::Source},
-    worker::{Engine, fake::Fixed},
+    worker::fake::{Fixed, always},
 };
 
 struct File(PathBuf);
@@ -191,7 +191,7 @@ pub fn parts(paths: Paths) -> Parts {
         .map_or(Duration::from_millis(50), Duration::from_secs_f64);
     let engine = env::var("YAPPR_TEST_ENGINE")
         .ok()
-        .map(|words| Box::new(Fixed::new(&words, takes)) as Box<dyn Engine>);
+        .map(|words| always(Fixed::new(&words, takes)));
     let mut about = about_this_computer();
     if let Ok(name) = env::var("YAPPR_TEST_NAME") {
         about.kind = if name.contains("laptop") {
