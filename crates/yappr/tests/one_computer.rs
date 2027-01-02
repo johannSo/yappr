@@ -53,6 +53,24 @@ fn unfinished_words_stay_in_the_program() {
 }
 
 #[test]
+fn a_text_comes_out_the_way_you_like_it() {
+    let mut c = Computer::new("laptop").with_model();
+    c.set("YAPPR_TEST_ENGINE", "um, Words from, uh, Berlin");
+    c.change_settings(
+        "[output]\nleave_out = true\nletters = \"small\"\nfull_stop = \"always\"\nspace_after = true",
+    );
+    c.start().dictate(0.6);
+    c.until_typed("words from berlin.");
+    c.dictate(0.6);
+    c.until_typed("words from berlin. words from berlin.");
+    let typed = fs::read_to_string(c.root.join("typed.txt")).unwrap();
+    assert!(typed.ends_with(". "), "“{typed}” needs its space");
+    // The history has what was written.
+    let text = c.history().remove(0).text;
+    assert_eq!(text.as_deref(), Some("words from berlin. "));
+}
+
+#[test]
 fn a_script_of_your_own_gets_the_words() {
     let mut c = Computer::new("laptop").with_model();
     let bin = c.root.join("bin");

@@ -195,6 +195,30 @@ fn the_computers_vocabulary_counts_for_what_it_types() {
 }
 
 #[test]
+fn the_computer_decides_how_text_comes_out_only_for_itself() {
+    let mut desktop = Computer::new("desktop").with_model();
+    desktop.set("YAPPR_TEST_ENGINE", "Uh, words from desktop.");
+    desktop.change_settings(&format!(
+        "[computers]\nshare = true\nport = {}\n\n[output]\nleave_out = true\nfull_stop = \"never\"",
+        free_port()
+    ));
+    desktop.start();
+    let pocket = Pocket::new(&desktop);
+    pocket.pair(&desktop);
+    desktop.run(&["clients", "typing", "Pixel", "on"]);
+    pocket.dictate(To::Computer);
+    assert_eq!(pocket.there().0, Ended::Typed);
+    assert_eq!(desktop.typed(), "Words from desktop");
+
+    let id = pocket.dictate(To::Phone);
+    let text = pocket.event("the text", |e| match e {
+        Event::Text { id: i, text, .. } if *i == id => Some(text.clone()),
+        _ => None,
+    });
+    assert_eq!(text, "Uh, words from desktop.");
+}
+
+#[test]
 fn without_the_computer_the_recording_waits_and_can_be_tried_again() {
     let mut desktop = desktop();
     let pocket = Pocket::new(&desktop);

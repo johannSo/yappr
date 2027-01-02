@@ -291,6 +291,26 @@ On the Vocabulary page, add the words Yappr should get right.
 - **Replacements** change exactly what you enter, such as "k8" to "k8s". Use them
   for short words, and for whatever comes out wrong the same way every time.
 
+## How text comes out
+
+In Settings, "How text comes out" has a few choices, with a preview that changes
+along. Until you choose something, Yappr writes the text the way the model does.
+
+| | |
+|---|---|
+| Capital letters | As heard, one at the start, or only small letters |
+| Full stop at the end | As heard, always or never |
+| Space after the text | So the next dictation doesn't stick to it |
+| Leave out filler words | "I, um, think so" becomes "I think so" |
+
+The list of filler words is yours to change, and can have phrases such as "you
+know". Only whole words are left out. "Um" stays where it's German, as in "um acht
+Uhr". If you say nothing but "hm", it stays too.
+
+Addresses, paths and file names keep their capital letters. The computer that
+writes the text decides, also for what a phone types there. `yappr transcribe`
+prints what the model heard.
+
 ## Audio files
 
 Drop a file onto the window, such as a voice message from WhatsApp, or click

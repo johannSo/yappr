@@ -30,6 +30,7 @@ pub struct Settings {
     pub dictation: Dictation,
     pub computers: Computers,
     pub vocabulary: Vocabulary,
+    pub output: Output,
     /// Where the first-run questions were left.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub setup: Option<crate::setup::Progress>,
@@ -238,6 +239,39 @@ pub struct Replacement {
     pub to: String,
 }
 
+/// How a text comes out. See [`crate::output`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Output {
+    /// Whether `words` are left out.
+    pub leave_out: bool,
+    pub words: Vec<String>,
+    pub letters: Letters,
+    pub full_stop: FullStop,
+    /// So the next text doesn't stick to this one.
+    pub space_after: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Letters {
+    /// As the model wrote them.
+    #[default]
+    AsHeard,
+    CapitalStart,
+    Small,
+}
+
+/// The one at the end of the text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FullStop {
+    #[default]
+    AsHeard,
+    Always,
+    Never,
+}
+
 /// Why a word or a replacement wasn't added.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refused {
@@ -285,6 +319,45 @@ impl Default for Vocabulary {
             max_error_ratio: 0.25,
             min_term_chars: 5,
         }
+    }
+}
+
+impl Default for Output {
+    fn default() -> Self {
+        // "er" isn't among them, because it's a word in German. The window
+        // shows the last one first.
+        let words = ["öhm", "ähm", "äh", "hm", "erm", "uhm", "uh", "um"];
+        Self {
+            leave_out: false,
+            words: words.map(str::to_owned).into(),
+            letters: Letters::AsHeard,
+            full_stop: FullStop::AsHeard,
+            space_after: false,
+        }
+    }
+}
+
+impl Output {
+    /// Adds a word to leave out. Case doesn't matter.
+    pub fn skip(&mut self, word: &str) -> Result<(), Refused> {
+        let quotes_and_marks = |c: char| "\"'“”„‚‘’«».,;:!?…".contains(c);
+        let word = clean_word(word.trim().trim_matches(quotes_and_marks)).ok_or(Refused::Odd)?;
+        // Anything else is never found as a word.
+        if !word
+            .chars()
+            .all(|c| c.is_alphanumeric() || " -'’".contains(c))
+        {
+            return Err(Refused::Odd);
+        }
+        let small = word.to_lowercase();
+        if self.words.iter().any(|w| w.to_lowercase() == small) {
+            return Err(Refused::Known);
+        }
+        if self.words.len() >= WORDS_AT_MOST {
+            return Err(Refused::Full);
+        }
+        self.words.push(word);
+        Ok(())
     }
 }
 
@@ -744,6 +817,54 @@ to = "GUI"
         assert_eq!(computers.order, [Who::Here, a()]);
         computers.leave_out(&a());
         assert_eq!(computers.order, [Who::Here]);
+    }
+
+    #[test]
+    fn older_settings_leave_every_text_as_it_is() {
+        let old = "[vocabulary]\nterms = [\"Hyprland\"]\n";
+        let output = Settings::parse(old).unwrap().output;
+        assert_eq!(output, Output::default());
+        assert!(!output.leave_out && !output.space_after);
+        assert_eq!(output.letters, Letters::AsHeard);
+        assert_eq!(output.full_stop, FullStop::AsHeard);
+        assert!(output.words.contains(&"um".into()));
+    }
+
+    #[test]
+    fn how_a_text_comes_out_keeps_its_names() {
+        let written = "[output]\nleave_out = true\nwords = []\nletters = \"capital_start\"\n\
+            full_stop = \"never\"\nspace_after = true\n";
+        let mut settings = Settings::parse(written).unwrap();
+        let expected = Output {
+            leave_out: true,
+            words: Vec::new(),
+            letters: Letters::CapitalStart,
+            full_stop: FullStop::Never,
+            space_after: true,
+        };
+        assert_eq!(settings.output, expected);
+        let text = toml::to_string_pretty(&settings).unwrap();
+        assert!(text.contains(written), "{text}");
+
+        settings.output.letters = Letters::Small;
+        settings.output.full_stop = FullStop::Always;
+        let text = toml::to_string_pretty(&settings).unwrap();
+        assert!(text.contains("\"small\"") && text.contains("\"always\""));
+        assert_eq!(Settings::parse(&text).unwrap(), settings);
+    }
+
+    #[test]
+    fn a_word_to_leave_out_is_there_once() {
+        let mut output = Output::default();
+        let before = output.words.len();
+        assert_eq!(output.skip(" “You  know,” "), Ok(()));
+        assert_eq!(output.words[before..], ["You know"]);
+        assert_eq!(output.skip("you know"), Err(Refused::Known));
+        assert_eq!(output.skip("Um..."), Err(Refused::Known));
+        for odd in ["", " ", "...", "c++", "a@b", &"a".repeat(500)] {
+            assert_eq!(output.skip(odd), Err(Refused::Odd), "{odd}");
+        }
+        assert_eq!(output.words.len(), before + 1);
     }
 
     #[test]

@@ -227,6 +227,7 @@ impl Main {
             );
         let mut text_rows = self.insert_rows(t, cx);
         text_rows.extend(self.gnome_rows(t, cx));
+        text_rows.push(self.output_row(t, cx));
         text_rows.push(
             self.switch_row(
                 "keep-history",

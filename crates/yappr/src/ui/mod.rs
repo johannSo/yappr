@@ -15,6 +15,7 @@ mod main_window;
 mod menu;
 mod models;
 mod order;
+mod output;
 mod overlay;
 mod parts;
 mod picker;

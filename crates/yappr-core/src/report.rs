@@ -76,6 +76,14 @@ pub fn write(view: &View) -> String {
             found("wl-copy")
         ),
     );
+    // Which words are left out is nobody's business.
+    line(
+        "Comes out",
+        format!(
+            "fillers left out {}, letters {:?}, full stop {:?}, space after {}",
+            s.output.leave_out, s.output.letters, s.output.full_stop, s.output.space_after
+        ),
+    );
     line(
         "Microphone",
         if s.dictation.microphone.is_some() {

@@ -248,7 +248,7 @@ impl Hub {
         let order = match answer {
             Ok(text) => {
                 // Someone may have been quiet. Then there is nothing to keep.
-                let text = text.map(|t| vocab::apply(&self.view.settings.vocabulary, &t).text);
+                let text = text.map(|t| output::write(&self.view.settings, &t));
                 match text {
                     Some(text) => Order::Resolve {
                         entry,

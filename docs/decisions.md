@@ -23,8 +23,9 @@ Also missing, because the mockup doesn't have it or nothing needs it any more:
   `--print-shortcuts`, `--purge-logs`, `--update-lock`, `--bench`, `--replay`.
   The window, `yappr status` and Settings → Shortcuts take their place.
 - Debug recordings of every dictation. Nothing you say is written to a log.
-- Capital letters and full stops added by Yappr itself. Most of the new models
-  write them themselves.
+- Capital letters and full stops added by Yappr without asking. Most of the new
+  models write them themselves. Whoever wants them can choose them, see "How text
+  comes out". The old `trailing_space` isn't taken over.
 - Lines for Hyprland's old `.conf` format. Current Hyprland uses Lua.
 - X11, which the old one supported in part.
 - The old speech models. They are in another format. Their files stay.
@@ -170,6 +171,44 @@ They are in the git history before 1.0. `data/` is untouched.
   unfinished words over the network, which older versions don't know, and spend
   its one engine on someone who is still speaking. The phone and GNOME, which has
   no pill, don't have it either.
+
+## How text comes out
+
+- **`output::shape` is the last step,** once per text, on the computer that writes
+  it. It comes after everything that looks at words, because a text in small
+  letters or without its full stop is harder to read for other rules. A text that
+  has to stay exactly as it is doesn't go through it.
+- **Who has it:** dictations here, those a paired computer transcribed, "Try
+  again", "Retry", the trial in setup, and what a phone types on this computer. The
+  history has the text as it was written.
+- **Who doesn't:** the computer that only transcribes for another, or it would
+  happen twice or against the other's wishes. Text that stays on the phone, which
+  has no such setting. An audio file, which is mostly what someone else said, so
+  it only gets the vocabulary. `yappr transcribe`, which leaves out that as well,
+  because it shows what a model hears.
+- **From Hex** come the words to leave out and the small letters. Its replacements
+  were here already. "Remove punctuation" isn't, because it turns "don't" into
+  "dont" and breaks "3.5" and every address. The capital at the start, the full stop
+  and the space aren't in Hex. Models differ in the first two, and without the space
+  two dictations in a row stick together.
+- **Everything is off at first,** so nobody's text changes with an update.
+- **"Um" and "er" only go from English,** because they are words in German. The small
+  words of the sentence tell, then those of the whole text. If there are none, only
+  "Um, okay" counts as English, with nothing before it and a pause after it. In
+  2.8 million sentences from Tatoeba no German "um" was lost. "er" isn't in the list
+  at first.
+- **"Ummm" is an "um",** but "UM" isn't. "Say “um” less often" keeps it.
+- **A comma goes with its filler** unless the sentence may need it: "I, um, think" is
+  "I think", and "apples, um, pears" stays a list.
+- **A text of only fillers stays as heard.** "Hm." can be an answer, nothing that was
+  said gets lost, and a phone that hears "typed" is told the truth.
+- **Small letters are for everything,** also for words from the vocabulary. Only
+  addresses, paths, file names and names from code keep theirs, because they would
+  lead somewhere else. A capital at the start leaves "iPhone" and words from the
+  vocabulary alone.
+- **"Never" takes one full stop away.** "?", "!" and "…" say something, and "a.m." and
+  "usw." need theirs. "Always" adds none after an address, a comma or an emoji.
+- **No space comes after a line break.** It would start the next line.
 
 ## GNOME
 

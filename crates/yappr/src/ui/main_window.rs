@@ -9,6 +9,7 @@ use super::{
     inserting::Inserting,
     menu::{Dialog, Item, Menu, Next, Place, Previous, Toast},
     models::ModelsPage,
+    output::OutputPage,
     parts::{self, Icon, bold, face, icon},
     picker::Picker,
     setup::Setup,
@@ -41,6 +42,7 @@ pub enum Page {
     Models,
     Computers,
     Settings,
+    Output,
     Shortcuts,
     About,
     Licences,
@@ -50,7 +52,7 @@ impl Page {
     fn parent(self) -> Self {
         match self {
             Self::File => Self::Dictation,
-            Self::Shortcuts | Self::About => Self::Settings,
+            Self::Output | Self::Shortcuts | Self::About => Self::Settings,
             Self::Licences => Self::About,
             page => page,
         }
@@ -110,6 +112,7 @@ pub struct Main {
     pub vocabulary: VocabularyPage,
     pub models: ModelsPage,
     pub inserting: Inserting,
+    pub output: OutputPage,
     /// The pairing code in Computers.
     pub code: Entity<InputState>,
     pub code_problem: Option<&'static str>,
@@ -187,6 +190,7 @@ impl Main {
             "models" => Page::Models,
             "computers" => Page::Computers,
             "settings" => Page::Settings,
+            "output" => Page::Output,
             "shortcuts" => Page::Shortcuts,
             "about" => Page::About,
             "licences" => Page::Licences,
@@ -225,6 +229,7 @@ impl Main {
             vocabulary: VocabularyPage::new(window, cx),
             models: ModelsPage::new(window, cx),
             inserting: Inserting::new(&view, window, cx),
+            output: OutputPage::new(window, cx),
             core,
             view,
             page,
@@ -619,6 +624,7 @@ impl Render for Main {
                 Page::Models => self.render_models(&t, cx),
                 Page::Computers => self.render_computers(&t, window, cx),
                 Page::Settings => self.render_settings(&t, cx),
+                Page::Output => self.render_output(&t, cx),
                 Page::Shortcuts => self.render_shortcuts(&t, cx),
                 Page::About => self.render_about(&t, cx),
                 Page::Licences => self.render_licences(&t, cx),

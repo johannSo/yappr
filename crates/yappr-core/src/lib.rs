@@ -20,6 +20,7 @@ pub mod live;
 pub mod machine;
 pub mod media;
 pub mod net;
+pub mod output;
 pub mod paths;
 pub mod player;
 pub mod recommend;

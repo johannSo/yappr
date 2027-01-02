@@ -55,6 +55,24 @@ fn the_desktop_writes_what_the_laptop_hears() {
 }
 
 #[test]
+fn the_laptop_decides_how_its_text_comes_out() {
+    let mut desktop = desktop();
+    desktop.set("YAPPR_TEST_ENGINE", "Uh, words from Desktop.");
+    desktop.change_settings("[output]\nletters = \"small\"\nspace_after = true");
+    desktop.start();
+    let mut laptop = Computer::new("laptop");
+    laptop.settings(
+        "setup_done = true\n[output]\nleave_out = true\nletters = \"capital_start\"\nfull_stop = \"never\"",
+    );
+    laptop.start().run(&["pair", &code(&desktop)]);
+    laptop.until_status("Transcribes on desktop (connected)");
+    laptop.dictate(1.);
+    laptop.until_typed("Words from Desktop");
+    let text = laptop.history().remove(0).text;
+    assert_eq!(text.as_deref(), Some("Words from Desktop"));
+}
+
+#[test]
 fn codes_work_once() {
     let mut desktop = desktop();
     desktop.start();
