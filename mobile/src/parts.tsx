@@ -19,6 +19,7 @@ const ICONS = {
   delete: "\ue92e",
   retry: "\ue042",
   forward: "\ue5cc",
+  down: "\ue313",
   back: "\ue5c4",
   close: "\ue5cd",
   check: "\ue668",

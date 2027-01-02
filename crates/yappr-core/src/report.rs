@@ -51,6 +51,20 @@ pub fn write(view: &View) -> String {
     }
     line("Models", view.installed.join(", "));
     line("In use", s.model.clone().unwrap_or_else(|| "none".into()));
+    let trouble = view.clean_up.trouble.as_ref();
+    line(
+        "Clean-up",
+        format!(
+            "{}, model {}{}",
+            if s.dictation.clean_up { "on" } else { "off" },
+            if view.clean_up.installed {
+                "here"
+            } else {
+                "missing"
+            },
+            trouble.map_or_else(String::new, |t| format!(", {t}")),
+        ),
+    );
     line(
         "Languages",
         format!(
@@ -76,6 +90,22 @@ pub fn write(view: &View) -> String {
             found("wl-copy")
         ),
     );
+    // Which words are left out is nobody's business.
+    line(
+        "Comes out",
+        format!(
+            "fillers left out {}, letters {:?}, full stop {:?}, space after {}",
+            s.output.leave_out, s.output.letters, s.output.full_stop, s.output.space_after
+        ),
+    );
+    line(
+        "Spoken symbols",
+        format!(
+            "{}, numbers {:?}",
+            s.dictation.spoken_symbols, s.dictation.numbers
+        ),
+    );
+    line("Plugins", format!("{} on", s.plugins.on.len()));
     line(
         "Microphone",
         if s.dictation.microphone.is_some() {

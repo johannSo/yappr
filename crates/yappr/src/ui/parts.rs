@@ -15,6 +15,7 @@ pub enum Icon {
     Power,
     Forward,
     Down,
+    Up,
     Copy,
     More,
     Play,
@@ -30,6 +31,7 @@ pub enum Icon {
     Hold,
     Phone,
     Vocabulary,
+    File,
     Close,
     /// Between what is heard and what is written.
     Becomes,
@@ -47,6 +49,8 @@ impl Icon {
             Self::Power => "\u{f8c7}",
             Self::Forward => "\u{e5cc}",
             Self::Down => "\u{e313}",
+            // Drawn, see [`up`].
+            Self::Up => "",
             Self::Copy => "\u{e14d}",
             Self::More => "\u{e5d3}",
             Self::Play => "\u{e037}",
@@ -62,6 +66,7 @@ impl Icon {
             Self::Retry => "\u{e042}",
             Self::Phone => "\u{e7ba}",
             Self::Vocabulary => "\u{f539}",
+            Self::File => "\u{e26c}",
             Self::Close => "\u{e5cd}",
             Self::Becomes => "\u{e5c8}",
         }
@@ -76,7 +81,28 @@ impl Icon {
     }
 }
 
+/// `Icon::Down` upside down. The font doesn't have it.
+fn up(size: f32) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            let at = |x: f32, y: f32| bounds.origin + point(px(x * size), px(y * size));
+            let mut path = PathBuilder::stroke(px(size * 0.095));
+            path.move_to(at(0.285, 0.61));
+            path.line_to(at(0.5, 0.395));
+            path.line_to(at(0.715, 0.61));
+            if let Ok(path) = path.build() {
+                window.paint_path(path, window.text_style().color);
+            }
+        },
+    )
+    .size_full()
+}
+
 pub fn icon(icon: Icon, size: f32) -> Div {
+    if icon == Icon::Up {
+        return div().flex_none().size(px(size)).child(up(size));
+    }
     div()
         .flex_none()
         .size(px(size))
@@ -152,7 +178,7 @@ pub fn button(id: impl Into<ElementId>, look: Look, fit: Fit, t: &Theme) -> Stat
     let (background, ink, over) = match look {
         Look::Main => (t.ink, t.canvas, t.ink.opacity(0.88)),
         Look::Soft => (t.selected, t.ink, t.line_strong),
-        Look::Danger => (t.danger_soft, t.danger, t.danger_soft.opacity(1.6)),
+        Look::Danger => (t.danger_soft, t.danger, t.danger_over()),
         Look::Pill => (t.on_pill_soft, t.on_pill, t.on_pill_soft.opacity(1.8)),
         Look::Plain => (transparent_black(), t.ink_2, t.hover),
     };

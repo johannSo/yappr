@@ -4,10 +4,12 @@ use super::{
     Live,
     dot_view::{Display, SmallDisplay},
     dots::{Scene, Small},
+    file::drop_here,
     history::HistoryPage,
     inserting::Inserting,
     menu::{Dialog, Item, Menu, Next, Place, Previous, Toast},
     models::ModelsPage,
+    output::OutputPage,
     parts::{self, Icon, bold, face, icon},
     picker::Picker,
     setup::Setup,
@@ -23,6 +25,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc, time::Duration
 use yappr_core::{
     app::{App as Core, Do},
     net::client::Link,
+    order::Who,
     player::Player,
     recorder::Device,
     settings::{Press, Settings},
@@ -33,12 +36,15 @@ use yappr_core::{
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
     Dictation,
+    File,
     History,
     Vocabulary,
     Models,
     Computers,
     Settings,
+    Output,
     Shortcuts,
+    Plugins,
     About,
     Licences,
 }
@@ -46,7 +52,8 @@ pub enum Page {
 impl Page {
     fn parent(self) -> Self {
         match self {
-            Self::Shortcuts | Self::About => Self::Settings,
+            Self::File => Self::Dictation,
+            Self::Output | Self::Shortcuts | Self::Plugins | Self::About => Self::Settings,
             Self::Licences => Self::About,
             page => page,
         }
@@ -96,6 +103,7 @@ pub struct Main {
     pub picker: Option<Picker>,
     pub toast: Option<Toast>,
     pub big: Entity<Display>,
+    pub writing: Entity<Display>,
     pub link: Entity<Display>,
     pub failed: Entity<Display>,
     pub meter: Entity<SmallDisplay>,
@@ -105,6 +113,7 @@ pub struct Main {
     pub vocabulary: VocabularyPage,
     pub models: ModelsPage,
     pub inserting: Inserting,
+    pub output: OutputPage,
     /// The pairing code in Computers.
     pub code: Entity<InputState>,
     pub code_problem: Option<&'static str>,
@@ -176,12 +185,15 @@ impl Main {
         .detach();
         let setup = (!view.settings.setup_done).then(|| Setup::new(&view, window, cx));
         let page = std::env::var("YAPPR_TEST_PAGE").map_or(Page::Dictation, |p| match p.as_str() {
+            "file" => Page::File,
             "history" => Page::History,
             "vocabulary" => Page::Vocabulary,
             "models" => Page::Models,
             "computers" => Page::Computers,
             "settings" => Page::Settings,
+            "output" => Page::Output,
             "shortcuts" => Page::Shortcuts,
+            "plugins" => Page::Plugins,
             "about" => Page::About,
             "licences" => Page::Licences,
             _ => Page::Dictation,
@@ -191,6 +203,7 @@ impl Main {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let ticked = this.update(cx, |this: &mut Self, cx| {
                     this.watch_gnome();
+                    this.watch_plugins();
                     if this.setup.is_some() || this.page == Page::Computers {
                         cx.notify();
                     }
@@ -211,6 +224,7 @@ impl Main {
         .detach();
         let mut this = Self {
             big: cx.new(|cx| Display::new(Scene::Idle, 16., levels.clone(), cx)),
+            writing: cx.new(|cx| Display::new(Scene::Writing, 16., levels.clone(), cx)),
             link: cx.new(|cx| Display::new(Scene::Link, 6.65, levels.clone(), cx)),
             failed: cx.new(|cx| Display::new(Scene::Failed, 7., levels.clone(), cx)),
             meter: cx.new(|cx| SmallDisplay::new(Small::Voice, false, 5., levels, cx)),
@@ -218,6 +232,7 @@ impl Main {
             vocabulary: VocabularyPage::new(window, cx),
             models: ModelsPage::new(window, cx),
             inserting: Inserting::new(&view, window, cx),
+            output: OutputPage::new(window, cx),
             core,
             view,
             page,
@@ -265,11 +280,12 @@ impl Main {
         self.big.update(cx, |big, cx| big.show(scene, cx));
         let up = self
             .view
-            .chosen()
+            .partner()
             .is_none_or(|r| r.is_connected() || r.link == Link::Connecting);
         self.link.update(cx, |link, cx| {
             link.show(if up { Scene::Link } else { Scene::Failed }, cx)
         });
+        self.file_changed(before.file.as_ref(), cx);
         self.refresh_update_bubble();
         self.setup_changed(before, window, cx);
     }
@@ -299,6 +315,7 @@ impl Main {
         self.menu = None;
         self.scroll.set_offset(point(px(0.), px(0.)));
         self.listen(cx);
+        self.watch_plugins();
         cx.notify();
     }
 
@@ -512,33 +529,33 @@ impl Main {
         cx: &mut Context<Self>,
     ) {
         let v = self.view.clone();
-        let chosen = v.settings.computers.transcribe_on.clone();
+        let order = v.order();
         let mut items: Vec<Item> = v
             .remotes
             .iter()
             .map(|r| {
-                let id = r.id.clone();
+                let who = Who::Computer(r.id.clone());
+                let chosen = order.first() == Some(&who);
                 Item::new(r.about.name.clone(), move |this, _, _| {
-                    let id = id.clone();
-                    this.change(move |s| s.computers.transcribe_on = Some(id));
+                    this.put_first(who.clone());
                 })
                 .icon(Icon::for_kind(r.about.kind))
-                .chosen(chosen.as_ref() == Some(&r.id))
+                .chosen(chosen)
             })
             .collect();
         items.push(
             Item::new(format!("This {}", v.noun()), |this, _, _| {
-                this.change(|s| s.computers.transcribe_on = None);
+                this.put_first(Who::Here);
             })
             .icon(Icon::for_kind(v.about.kind))
-            .chosen(chosen.is_none()),
+            .chosen(order.first() == Some(&Who::Here)),
         );
         self.open_menu(place, 250., Some("Transcribe on".into()), items, window, cx);
     }
 
     /// The title of a page. On pages below another one its first part leads
     /// back.
-    pub fn title(&self, words: &'static str, t: &Theme, cx: &mut Context<Self>) -> Div {
+    pub fn title(&self, words: impl Into<SharedString>, t: &Theme, cx: &mut Context<Self>) -> Div {
         let bar = div()
             .flex()
             .flex_none()
@@ -551,10 +568,10 @@ impl Main {
         let bar = if parent == self.page {
             bar
         } else {
-            let name = if parent == Page::Settings {
-                "Settings"
-            } else {
-                "About"
+            let name = match parent {
+                Page::Dictation => "Dictation",
+                Page::Settings => "Settings",
+                _ => "About",
             };
             let over = t.ink;
             bar.child(
@@ -568,8 +585,13 @@ impl Main {
             )
             .child(icon(Icon::Forward, 24.).text_color(t.ink_3))
         };
-        bar.child(parts::heading(words, 26.).text_color(t.ink))
-            .child(div().flex_1())
+        bar.child(
+            parts::heading(words, 26.)
+                .min_w_0()
+                .truncate()
+                .text_color(t.ink),
+        )
+        .child(div().flex_1())
     }
 
     /// A page that scrolls when it's longer than the window.
@@ -600,12 +622,15 @@ impl Render for Main {
         } else {
             let page = match self.page {
                 Page::Dictation => self.render_dictation(&t, cx),
+                Page::File => self.render_file(&t, cx),
                 Page::History => self.render_history(&t, cx),
                 Page::Vocabulary => self.render_vocabulary(&t, cx),
                 Page::Models => self.render_models(&t, cx),
                 Page::Computers => self.render_computers(&t, window, cx),
                 Page::Settings => self.render_settings(&t, cx),
+                Page::Output => self.render_output(&t, cx),
                 Page::Shortcuts => self.render_shortcuts(&t, cx),
+                Page::Plugins => self.render_plugins(&t, cx),
                 Page::About => self.render_about(&t, cx),
                 Page::Licences => self.render_licences(&t, cx),
             };
@@ -652,6 +677,12 @@ impl Render for Main {
             .font_weight(FontWeight::SEMIBOLD)
             .text_size(px(15.))
             .child(content)
+            .when(self.setup.is_none(), |s| {
+                s.on_drop(cx.listener(|this, files: &ExternalPaths, _, cx| {
+                    this.open_files(files.paths(), cx)
+                }))
+                .child(drop_here(&t))
+            })
             .children(self.render_menu(window, cx))
             .children(self.render_dialog(cx))
             .children(self.render_picker(window, cx))

@@ -12,9 +12,12 @@ use tauri::{AppHandle, Emitter, Manager};
 use yappr_link::{
     client::PairError,
     languages::{self, Language},
+    order::Who,
     protocol::Refusal,
 };
-use yappr_phone::{Event, Phone, Settings, Snapshot, history::Entry, taught::Word, typing::Typing};
+use yappr_phone::{
+    Event, Phone, Settings, Snapshot, history::Entry, shared::Shown, taught::Word, typing::Typing,
+};
 
 #[cfg(target_os = "android")]
 mod android;
@@ -107,6 +110,12 @@ fn choose(id: String) -> Result<()> {
 }
 
 #[tauri::command]
+fn sort(order: Vec<Who>) -> Result<()> {
+    phone()?.sort(order);
+    Ok(())
+}
+
+#[tauri::command]
 fn reconnect() -> Result<()> {
     phone()?.reconnect();
     Ok(())
@@ -115,12 +124,13 @@ fn reconnect() -> Result<()> {
 #[tauri::command]
 fn change_settings(settings: Settings) -> Result<()> {
     phone()?.change_settings(|s| {
-        // This one is only changed by `choose`. The screens may still show the
-        // one before.
-        let computer = s.computer.take();
+        // These are only changed by `choose` and `sort`. The screens may still
+        // show the ones before.
+        let (computer, order) = (s.computer.take(), s.order.take());
         let keyboard = std::mem::take(&mut s.keyboard);
         *s = Settings {
             computer,
+            order,
             ..settings
         };
         s.keyboard.keep_from(&keyboard);
@@ -133,7 +143,8 @@ fn history() -> Result<Vec<Entry>> {
     Ok(phone()?.history())
 }
 
-#[tauri::command]
+/// Not on the window's thread: half an hour of sound takes a moment to read.
+#[tauri::command(async)]
 fn again(id: u64) -> Result<()> {
     phone()?.again(id).map_err(|e| format!("{e:?}"))
 }
@@ -147,6 +158,18 @@ fn delete(id: u64) -> Result<()> {
 #[tauri::command]
 fn clear_history() -> Result<()> {
     phone()?.clear_history();
+    Ok(())
+}
+
+/// What another app shared, while its page is open.
+#[tauri::command]
+fn shown() -> Result<Option<Shown>> {
+    Ok(phone()?.shown())
+}
+
+#[tauri::command]
+fn close_shown(id: u64) -> Result<()> {
+    phone()?.close_shown(id);
     Ok(())
 }
 
@@ -230,12 +253,15 @@ pub fn run() {
             pair,
             unpair,
             choose,
+            sort,
             reconnect,
             change_settings,
             history,
             again,
             delete,
             clear_history,
+            shown,
+            close_shown,
             forget_words,
             words,
             teach,

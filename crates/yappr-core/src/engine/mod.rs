@@ -1,5 +1,6 @@
 //! Speech to text on this computer, with transcribe.cpp.
 
+pub mod live;
 mod local;
 pub mod segments;
 

@@ -9,14 +9,15 @@ use std::{
 use yappr_core::{
     app::{App, Do, Parts},
     catalog::catalog,
+    clean_up,
     handy::{Places, Report, Stage},
     insert::{Inserter, Outcome, Way},
     media::Bus,
-    net::identity::about_this_computer,
+    net::{identity::about_this_computer, reach::Reach},
     paths::Paths,
     recorder::FileMicrophone,
     settings::{Press, Settings},
-    worker::fake::Fixed,
+    worker::fake::{Fixed, always},
 };
 
 struct Nowhere;
@@ -54,9 +55,11 @@ fn start(root: &Path) -> App {
         microphone: Box::new(FileMicrophone::default()),
         inserter: Box::new(Nowhere),
         players: Box::new(Bus::default()),
-        engine: Some(Box::new(Fixed::new("words", Duration::ZERO))),
+        engine: Some(always(Fixed::new("words", Duration::ZERO))),
+        clean_up: Box::new(clean_up::Helper::new("no-helper".into())),
         model_host: "http://127.0.0.1:1".into(),
         updater: None,
+        reach: Reach::default(),
         handy: Places::from_env(),
     })
     .unwrap()

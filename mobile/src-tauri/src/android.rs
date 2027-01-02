@@ -14,10 +14,13 @@ use std::{
         Mutex, OnceLock, PoisonError,
         mpsc::{Receiver, channel},
     },
+    time::Duration,
 };
 use yappr_dots::{Colours, Scene, Small};
 use yappr_phone::{
-    Phone, Place, To,
+    Cant, Phone, Place, To,
+    shared::Sound,
+    tile::{Held, Tap},
     typing::{
         Hand, List, Press, Typing,
         field::Field,
@@ -25,6 +28,7 @@ use yappr_phone::{
         layout::{Page, Point},
         words_back,
     },
+    voice::{self, End, Opened},
 };
 
 /// What happened and Kotlin hasn't heard of yet.
@@ -38,6 +42,9 @@ fn place(number: jint) -> Place {
     match number {
         0 => Place::App,
         1 => Place::Keyboard,
+        3 => Place::Tile,
+        4 => Place::VoiceMethod,
+        5 => Place::VoiceRequest,
         _ => Place::Bubble,
     }
 }
@@ -135,7 +142,8 @@ pub extern "system" fn Java_io_github_johannso_yappr_Phone_nativeReconnect<'l>(
     }
 }
 
-/// The recording's number, or 0 if there can't be one.
+/// The recording's number. Without one it's 0, or -1 if there is another
+/// recording.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_johannso_yappr_Phone_nativeStart<'l>(
     _: JNIEnv<'l>,
@@ -149,9 +157,28 @@ pub extern "system" fn Java_io_github_johannso_yappr_Phone_nativeStart<'l>(
     } else {
         To::Computer
     };
-    phone()
-        .and_then(|p| p.start(place(at), to, private != 0).ok())
-        .map_or(0, |id| id as jlong)
+    match phone().map(|p| p.start(place(at), to, private != 0)) {
+        Some(Ok(id)) => id as jlong,
+        Some(Err(Cant::Recording)) => -1,
+        _ => 0,
+    }
+}
+
+/// What a tap on the tile does. Kotlin has the same list.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Phone_nativeTap<'l>(
+    _: JNIEnv<'l>,
+    _: JClass<'l>,
+    locked: jboolean,
+    microphone: jboolean,
+    notifications: jboolean,
+) -> jint {
+    let held = Held {
+        locked: locked != 0,
+        microphone: microphone != 0,
+        notifications: notifications != 0,
+    };
+    phone().map_or(Tap::App, |p| p.tap(held)) as jint
 }
 
 #[unsafe(no_mangle)]
@@ -196,6 +223,65 @@ pub extern "system" fn Java_io_github_johannso_yappr_Phone_nativeTyped<'l>(
 ) {
     if let Some(phone) = phone() {
         phone.typed(id as u64);
+    }
+}
+
+/// Another app shares a recording. Its number, or 0 if there can't be one.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Phone_nativeShare<'l>(
+    _: JNIEnv<'l>,
+    _: JClass<'l>,
+) -> jlong {
+    phone().and_then(Phone::share).map_or(0, |id| id as jlong)
+}
+
+/// How long the file says it is. False if the rest isn't needed.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Phone_nativeSharedLength<'l>(
+    _: JNIEnv<'l>,
+    _: JClass<'l>,
+    id: jlong,
+    microseconds: jlong,
+) -> jboolean {
+    let length = Duration::from_micros(u64::try_from(microseconds).unwrap_or(0));
+    phone()
+        .is_some_and(|p| p.shared_length(id as u64, length))
+        .into()
+}
+
+/// False if the rest isn't needed.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Phone_nativeSharedSound<'l>(
+    env: JNIEnv<'l>,
+    _: JClass<'l>,
+    id: jlong,
+    rate: jint,
+    channels: jint,
+    encoding: jint,
+    pcm: JByteArray<'l>,
+) -> jboolean {
+    let number = |n: jint| u32::try_from(n).unwrap_or(0);
+    let sound = Sound {
+        rate: number(rate),
+        channels: number(channels),
+        encoding: number(encoding),
+    };
+    match (phone(), env.convert_byte_array(&pcm)) {
+        (Some(phone), Ok(pcm)) => phone.shared_sound(id as u64, sound, &pcm).into(),
+        _ => 0,
+    }
+}
+
+/// Waits for a computer, so never on the main thread.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Phone_nativeShared<'l>(
+    _: JNIEnv<'l>,
+    _: JClass<'l>,
+    id: jlong,
+    whole: jboolean,
+) {
+    if let Some(phone) = phone() {
+        phone.shared(id as u64, whole != 0);
     }
 }
 
@@ -637,4 +723,48 @@ pub extern "system" fn Java_io_github_johannso_yappr_Typing_nativeDeleteClip<'l>
     if let Some((typing, clip)) = typing().zip(text(&mut env, &clip)) {
         typing.delete_clip(&clip);
     }
+}
+
+// Speaking for another keyboard or app. `Voice.kt` has the other side of these.
+
+/// What happens first when someone tapped a microphone there.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Voice_nativeFirst<'l>(
+    env: JNIEnv<'l>,
+    _: JClass<'l>,
+    microphone: jboolean,
+    password: jboolean,
+    wanted: jboolean,
+    trusted: jboolean,
+) -> jstring {
+    let opened = Opened {
+        microphone: microphone != 0,
+        password: password != 0,
+        wanted: wanted != 0,
+        trusted: trusted != 0,
+    };
+    json(&env, phone().map(|p| p.voice(opened)))
+}
+
+/// How to go back after this end, which has the name it has in Rust.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Voice_nativeBack<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    end: JString<'l>,
+) -> jstring {
+    let end = text(&mut env, &end)
+        .and_then(|end| serde_json::from_value::<End>(serde_json::Value::String(end)).ok());
+    json(&env, phone().zip(end).map(|(p, end)| p.back(end)))
+}
+
+/// How the microphone button of this keyboard finds Yappr.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Voice_nativeReaches<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    package: JString<'l>,
+) -> jstring {
+    let package = text(&mut env, &package);
+    json(&env, package.map(|p| voice::reaches(&p)))
 }

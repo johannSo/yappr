@@ -1,6 +1,7 @@
 //! Settings and the pages below it.
 
 use super::{
+    live_text,
     main_window::{Main, Page},
     menu::{Choice, Item, act},
     parts::{self, Face, Fit, Icon, Look, button, face, heading, icon, text},
@@ -13,10 +14,23 @@ use yappr_core::{
     app::Do,
     languages::{self, Language},
     recorder, report,
+    settings::ThemeChoice,
     shortcuts::Shortcuts,
 };
 
 const LICENCES: &str = include_str!("../../../../THIRD_PARTY_NOTICES.md");
+
+fn theme_name(theme: ThemeChoice) -> &'static str {
+    match theme {
+        ThemeChoice::System => "Same as the system",
+        ThemeChoice::Light => "Light",
+        ThemeChoice::Dark => "Dark",
+        ThemeChoice::Cream => "Cream",
+        ThemeChoice::Rose => "Rose",
+        ThemeChoice::Ocean => "Ocean",
+        ThemeChoice::Plum => "Plum",
+    }
+}
 
 impl Main {
     pub fn load_microphones(&mut self, cx: &mut Context<Self>) {
@@ -117,6 +131,18 @@ impl Main {
         self.make_searchable("Find a language", window, cx);
     }
 
+    fn open_themes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = self.view.settings.theme;
+        let items = ThemeChoice::ALL.map(|theme| {
+            Item::new(theme_name(theme), move |this, _, _| {
+                this.change(move |s| s.theme = theme);
+            })
+            .chosen(theme == chosen)
+        });
+        let place = self.spots.below("theme");
+        self.open_menu(place, 260., None, items.into(), window, cx);
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn switch_row(
         &self,
@@ -189,8 +215,22 @@ impl Main {
                     .child(self.spots.mark("language"))
                     .on_click(cx.listener(|this, _, window, cx| this.open_languages(window, cx))),
             );
+        let theme = parts::row(t)
+            .pr(px(14.))
+            .child(parts::two_lines("Theme", "The colours of this window", t))
+            .child(
+                parts::dropdown("theme", theme_name(s.theme), true, t)
+                    .relative()
+                    .w(px(260.))
+                    .child(self.spots.mark("theme"))
+                    .on_click(cx.listener(|this, _, window, cx| this.open_themes(window, cx))),
+            );
         let mut text_rows = self.insert_rows(t, cx);
         text_rows.extend(self.gnome_rows(t, cx));
+        text_rows.extend(self.clean_up_rows(t, cx));
+        text_rows.extend(self.spoken_rows(t, cx));
+        text_rows.push(self.output_row(t, cx));
+        text_rows.push(self.plugins_row(t, cx));
         text_rows.push(
             self.switch_row(
                 "keep-history",
@@ -247,28 +287,45 @@ impl Main {
             .child(parts::section("Text", None, t))
             .child(group(text_rows))
             .child(parts::section("App", None, t))
-            .child(group(vec![
-                self.switch_row(
-                    "overlay",
-                    overlay,
-                    about_overlay,
-                    s.dictation.overlay,
-                    t,
-                    cx,
-                    |this, on, _, _| this.change(move |s| s.dictation.overlay = on),
-                )
-                .into_any_element(),
-                self.switch_row(
-                    "autostart",
-                    "Start when I log in",
-                    format!("So {key} always works"),
-                    v.autostart,
-                    t,
-                    cx,
-                    |this, on, _, _| this.core.act(Do::Autostart(on)),
-                )
-                .into_any_element(),
-            ]));
+            .child(group(
+                [
+                    Some(theme),
+                    Some(self.switch_row(
+                        "overlay",
+                        overlay,
+                        about_overlay,
+                        s.dictation.overlay,
+                        t,
+                        cx,
+                        |this, on, _, _| this.change(move |s| s.dictation.overlay = on),
+                    )),
+                    // Without the bubble there is no place for it.
+                    (v.gnome.is_none() && s.dictation.overlay).then(|| {
+                        self.switch_row(
+                            "live-text",
+                            "Live text",
+                            live_text::about(&v),
+                            s.dictation.live_text,
+                            t,
+                            cx,
+                            |this, on, _, _| this.change(move |s| s.dictation.live_text = on),
+                        )
+                    }),
+                    Some(self.switch_row(
+                        "autostart",
+                        "Start when I log in",
+                        format!("So {key} always works"),
+                        v.autostart,
+                        t,
+                        cx,
+                        |this, on, _, _| this.core.act(Do::Autostart(on)),
+                    )),
+                ]
+                .into_iter()
+                .flatten()
+                .map(IntoElement::into_any_element)
+                .collect(),
+            ));
         let handy = self.handy_rows(t, cx);
         let body = body.when(!handy.is_empty(), |body| {
             body.child(parts::section("Handy", None, t))

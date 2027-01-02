@@ -46,6 +46,8 @@ pub struct Request {
     /// May still be growing.
     pub recording: Arc<Recording>,
     pub languages: Vec<String>,
+    /// Nobody holds a key for it, so dictations go first.
+    pub can_wait: bool,
     pub cancel: CancelToken,
     /// Called exactly once.
     pub answer: Box<dyn FnOnce(Answer) + Send>,
@@ -80,6 +82,11 @@ impl CancelToken {
             std::mem::take(&mut *then)
         };
         then.into_iter().for_each(|f| f());
+    }
+
+    /// Whether both are for the same thing.
+    pub fn is(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
     }
 
     pub fn is_cancelled(&self) -> bool {

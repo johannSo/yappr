@@ -8,7 +8,8 @@ import org.json.JSONObject
 
 /**
  * One dictation at a time, from pressing the button to the text. The app, the
- * keyboard and the bubble each have one and only show what it says.
+ * keyboard, the bubble, the tile's notes and the voice input for others each have
+ * one and only show what it says.
  */
 class Dictation(
   private val context: Context,
@@ -21,6 +22,17 @@ class Dictation(
   private val type: (String) -> Boolean,
 ) : Phone.Listener {
   enum class Phase { IDLE, RECORDING, WRITING }
+
+  /** Says that this one is in the history, with the problem if it has no text. */
+  var sayKept: (Long, String?) -> Unit = { _, problem ->
+    say(problem?.let { context.getString(R.string.kept, it) } ?: context.getString(R.string.saved))
+  }
+
+  /**
+   * For someone who asked for this dictation alone, and wants to know how it
+   * ended. They never get the text of an earlier one.
+   */
+  var ended: ((JSONObject) -> Unit)? = null
 
   var phase = Phase.IDLE
     private set
@@ -39,6 +51,9 @@ class Dictation(
     stop()
     Phone.leave(place)
   }
+
+  /** Whoever had this one is gone. */
+  fun forget() = Phone.forget(place, this)
 
   fun microphoneAllowed() =
     context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
@@ -59,8 +74,9 @@ class Dictation(
   fun start(toComputer: Boolean = false, private: Boolean = false): Boolean {
     if (phase == Phase.RECORDING) return false
     val id = Phone.start(place, toComputer, private)
-    if (id == 0L) {
-      say(context.getString(R.string.cant_record))
+    if (id <= 0L) {
+      val why = if (id == Phone.BUSY) R.string.already_listening else R.string.cant_record
+      say(context.getString(why))
       return false
     }
     val recorder = Recorder(id)
@@ -100,7 +116,8 @@ class Dictation(
 
   override fun onLink() = changed()
 
-  override fun type(text: String) = type.invoke(text)
+  override fun type(id: Long, text: String) =
+    (ended == null || id == this.id) && type.invoke(text)
 
   override fun onEvent(event: JSONObject) {
     // Late news about an earlier one still says where its text is.
@@ -138,11 +155,16 @@ class Dictation(
       "failed" -> {
         if (current) phase = Phase.IDLE
         val problem = event.optString("problem").replaceFirstChar { it.uppercase() }
-        say(context.getString(R.string.kept, problem))
+        sayKept(event.optLong("id"), problem)
+      }
+      "saved" -> {
+        if (current) phase = Phase.IDLE
+        sayKept(event.optLong("id"), null)
       }
       else -> return
     }
     changed()
+    if (current && phase == Phase.IDLE) ended?.invoke(event)
   }
 
   private companion object {

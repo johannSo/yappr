@@ -9,6 +9,7 @@
 //! new recording straight away. The texts are inserted in the order they were
 //! spoken.
 
+use crate::spoken;
 use std::collections::VecDeque;
 use std::time::Duration;
 
@@ -205,7 +206,7 @@ impl Machine {
         if self.stage(id) != Some(&Stage::Transcribing) {
             return Vec::new();
         }
-        match text.filter(|t| !t.trim().is_empty()) {
+        match text.filter(|t| !spoken::is_blank(t)) {
             None => self.finish(id, Some(Action::Drop(id))),
             Some(text) => {
                 self.set_stage(id, Stage::Waiting(text));
@@ -374,7 +375,7 @@ mod tests {
 
     #[test]
     fn silence_inserts_nothing() {
-        for text in [None, Some("  \n".to_owned())] {
+        for text in [None, Some("  ".to_owned())] {
             let (mut m, _) = after([Input::Start, Input::Stop, captured(A)]);
             assert_eq!(
                 m.handle(Input::Transcribed { id: A, text }),
@@ -382,6 +383,19 @@ mod tests {
             );
             assert!(m.is_idle());
         }
+    }
+
+    #[test]
+    fn a_line_break_alone_is_inserted() {
+        let (mut m, _) = after([Input::Start, Input::Stop, captured(A)]);
+        let text = "\n".to_owned();
+        assert_eq!(
+            m.handle(Input::Transcribed {
+                id: A,
+                text: Some(text.clone())
+            }),
+            [Action::Insert { id: A, text }]
+        );
     }
 
     #[test]

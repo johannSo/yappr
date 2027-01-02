@@ -130,12 +130,22 @@ export const History = ({
   );
 };
 
-const Detail = ({ entry, onBack }: { entry: Entry; onBack: () => void }) => {
+export const Detail = ({
+  entry,
+  onBack,
+}: {
+  entry: Entry;
+  onBack: () => void;
+}) => {
   const [copied, setCopied] = useState(false);
   return (
     <Page
       title={`${dayOf(entry.id)}, ${timeOf(entry.id)}`}
-      below={entry.typed_on && `Typed on ${entry.typed_on}`}
+      below={
+        entry.typed_on
+          ? `Typed on ${entry.typed_on}`
+          : entry.shared && "Shared from another app"
+      }
       onBack={onBack}
     >
       <div className="detail">

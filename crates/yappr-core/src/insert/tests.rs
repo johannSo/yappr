@@ -190,6 +190,18 @@ impl Pretend {
             insert,
             tool,
             script: Some(self.path("mine")),
+            guards_lines: false,
+        };
+        self.desktop.insert(text, &way)
+    }
+
+    /// With spoken symbols turned on.
+    fn insert_lines(&mut self, insert: Insert, text: &str) -> Outcome {
+        let way = Way {
+            insert,
+            tool: TypingTool::Auto,
+            script: Some(self.path("mine")),
+            guards_lines: true,
         };
         self.desktop.insert(text, &way)
     }
@@ -571,6 +583,7 @@ fn if_the_script_does_not_work_the_text_is_copied() {
         insert: Insert::Script,
         tool: TypingTool::Auto,
         script: None,
+        guards_lines: false,
     };
     assert_eq!(p.desktop.insert("text", &way), Outcome::Copied);
 }
@@ -595,4 +608,109 @@ fn what_was_said_is_never_in_an_error() {
     p.script("mine", "cat; cat >&2; exit 1");
     let error = p.desktop.run_script(Some(&p.path("mine")), "secret");
     assert!(!error.unwrap_err().contains("secret"));
+}
+
+const PASTES: &str = "wtype -M ctrl -k v -m ctrl";
+
+fn says_class(p: &Pretend, class: &str) {
+    p.script("hyprctl", &format!("echo '{{\"class\": \"{class}\"}}'"));
+}
+
+#[test]
+fn a_spoken_line_break_never_presses_enter() {
+    let mut p = Pretend::new(HYPRLAND);
+    p.tool("wtype", "");
+    says_class(&p, "firefox");
+    for insert in [Insert::Type, Insert::Paste, Insert::CtrlV] {
+        fs::write(p.file("calls"), "").unwrap();
+        assert_eq!(p.insert_lines(insert, "a\nb"), Outcome::Inserted);
+        assert_eq!(p.calls(), [PASTES], "{insert:?}");
+        assert_eq!(p.read("at-clipboard"), "a\nb");
+        assert_eq!(p.read("clipboard"), "old");
+    }
+    assert_eq!(p.insert_lines(Insert::CtrlV, "\n"), Outcome::Inserted);
+    assert_eq!(p.read("at-clipboard"), "\n", "saying only \"new line\"");
+    assert_eq!(p.read("input"), "", "nothing was typed");
+
+    assert_eq!(p.insert_lines(Insert::Type, "one line"), Outcome::Inserted);
+    assert_eq!(p.read("input"), "one line", "typed as always");
+}
+
+#[test]
+fn a_terminal_gets_one_line() {
+    let mut p = Pretend::new(HYPRLAND);
+    p.tool("wtype", "");
+    says_class(&p, "kitty");
+    assert_eq!(p.insert_lines(Insert::Type, "a\n\nb"), Outcome::Inserted);
+    assert_eq!(p.read("input"), "a b");
+    for insert in [
+        Insert::Paste,
+        Insert::CtrlV,
+        Insert::CtrlShiftV,
+        Insert::ShiftInsert,
+    ] {
+        fs::write(p.file("at-clipboard"), "").unwrap();
+        assert_eq!(p.insert_lines(insert, "a\nb"), Outcome::Inserted);
+        assert_eq!(p.read("at-clipboard"), "a b", "{insert:?}");
+    }
+    let before = p.calls();
+    assert_eq!(p.insert_lines(Insert::Type, "\n"), Outcome::Inserted);
+    assert_eq!(p.calls(), before, "nothing is left of it");
+}
+
+#[test]
+fn a_line_break_only_reaches_an_unknown_app_with_ctrl_v() {
+    for desktop in [KDE, X11] {
+        let mut p = Pretend::new(desktop);
+        for tool in ["xclip", "xsel"] {
+            p.script(tool, "exit 1");
+        }
+        p.tool("dotool", "");
+        p.tool("xdotool", "");
+        assert_eq!(p.insert_lines(Insert::Type, "a\nb"), Outcome::Inserted);
+        assert!(!p.read("input").contains("enter"));
+        assert!(p.read("input").contains("a b"), "{}", p.read("input"));
+    }
+    let mut p = Pretend::new(KDE);
+    p.tool("dotool", "");
+    for (insert, arrives) in [
+        (Insert::Paste, "a\nb"),
+        (Insert::CtrlV, "a\nb"),
+        (Insert::CtrlShiftV, "a b"),
+        (Insert::ShiftInsert, "a b"),
+    ] {
+        assert_eq!(p.insert_lines(insert, "a\nb"), Outcome::Inserted);
+        assert_eq!(p.read("at-clipboard"), arrives, "{insert:?}");
+    }
+}
+
+#[test]
+fn without_a_clipboard_the_lines_are_typed_as_one() {
+    let mut p = Pretend::new(HYPRLAND);
+    p.tool("wtype", "");
+    says_class(&p, "firefox");
+    p.script("wl-copy", "exit 1");
+    assert_eq!(p.insert_lines(Insert::Type, "a\nb"), Outcome::Inserted);
+    assert_eq!(p.calls(), ["wtype -"]);
+    assert_eq!(p.read("input"), "a b");
+}
+
+#[test]
+fn a_script_and_the_clipboard_get_the_lines() {
+    let mut p = Pretend::new(HYPRLAND);
+    p.tool("mine", "");
+    says_class(&p, "kitty");
+    assert_eq!(p.insert_lines(Insert::Script, "a\nb"), Outcome::Inserted);
+    assert_eq!(p.read("input"), "a\nb");
+    assert_eq!(p.insert_lines(Insert::None, "a\nb"), Outcome::OnClipboard);
+    assert_eq!(p.read("clipboard"), "a\nb");
+}
+
+#[test]
+fn without_spoken_symbols_line_breaks_are_typed_as_before() {
+    let mut p = Pretend::new(HYPRLAND);
+    p.tool("wtype", "");
+    says_class(&p, "kitty");
+    p.insert(Insert::Type, TypingTool::Auto, "a\nb");
+    assert_eq!(p.read("input"), "a\nb");
 }

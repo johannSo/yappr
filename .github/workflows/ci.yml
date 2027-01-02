@@ -41,3 +41,12 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      # With the program that the tests have just built. Compiling it again in
+      # the image would take as long as everything above.
+      - name: Container image
+        run: |
+          YAPPR_PROFILE=debug scripts/stage.sh dist/container/usr/bin dist/container/usr/lib/yappr
+          strip dist/container/usr/bin/yappr
+          docker build --build-arg PROGRAM=ready -f packaging/container/Dockerfile -t yappr:check .
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+          scripts/try-image.sh yappr:check "$version"

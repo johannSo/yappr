@@ -1,14 +1,17 @@
 package io.github.johannso.yappr
 
 import android.Manifest
+import android.app.StatusBarManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
+import android.service.quicksettings.TileService
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowManager
@@ -16,6 +19,7 @@ import android.view.inputmethod.InputMethodManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
+import androidx.core.content.IntentCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
@@ -24,6 +28,10 @@ class MainActivity : TauriActivity() {
   /** Set when the keyboard sent the user here to finish setting it up. */
   @Volatile private var setupRequested = false
   @Volatile private var keyboardRequested = false
+  @Volatile private var tileRequested = false
+  /** An entry's number, or [LIST] for all of them. */
+  @Volatile private var historyRequested = NONE
+  @Volatile private var voiceRequested = false
   private var permissionAskedAt = 0L
   private lateinit var dictation: Dictation
   private var page: WebView? = null
@@ -40,6 +48,11 @@ class MainActivity : TauriActivity() {
     }
     super.onCreate(savedInstanceState)
     intent?.let(::remember)
+    // Android gives the same intent again to an app it had ended, or that is
+    // opened from the list of recent ones.
+    val old = savedInstanceState != null ||
+      (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+    if (!old) intent?.let(::receive)
 
     // Edge to edge, Android no longer resizes the window for the keyboard;
     // it slides the whole page up instead, status bar and all. Make room for
@@ -61,12 +74,27 @@ class MainActivity : TauriActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     remember(intent)
+    receive(intent)
+    // If they are on the screen already, nothing else tells them.
+    tell("asked", true)
   }
 
-  /** What the keyboard or the bubble sent someone here for. */
+  /** Another app shares something with Yappr. The screens show what becomes of it. */
+  private fun receive(intent: Intent) {
+    if (intent.action != Intent.ACTION_SEND) return
+    val file = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+    SharedFile(applicationContext, file).read()
+  }
+
+  /** What the keyboard, the bubble or the tile sent someone here for. */
   private fun remember(intent: Intent) {
     if (intent.getBooleanExtra(EXTRA_SETUP, false)) setupRequested = true
     if (intent.getBooleanExtra(EXTRA_KEYBOARD, false)) keyboardRequested = true
+    if (intent.getBooleanExtra(EXTRA_TILE, false)) tileRequested = true
+    // Whoever holds the tile looks for the notes.
+    if (intent.action == TileService.ACTION_QS_TILE_PREFERENCES) historyRequested = LIST
+    if (intent.hasExtra(EXTRA_ENTRY)) historyRequested = intent.getLongExtra(EXTRA_ENTRY, LIST)
+    if (intent.getBooleanExtra(EXTRA_VOICE, false)) voiceRequested = true
   }
 
   override fun onWebViewCreate(webView: WebView) {
@@ -79,6 +107,7 @@ class MainActivity : TauriActivity() {
   override fun onStart() {
     super.onStart()
     dictation.open()
+    NoteService.forgetResult(this)
   }
 
   /** Nobody speaks to an app that isn't there. What was said still counts. */
@@ -207,17 +236,22 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun status(): String {
       val methods = getSystemService(InputMethodManager::class.java)
-      val enabled = keyboardOffered &&
-        methods.enabledInputMethodList.any { it.packageName == packageName }
+      // Yappr Voice is another one of this app.
+      val enabled = keyboardOffered && methods.enabledInputMethodList.any { it.component == keyboard }
       val current = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+        ?.let(ComponentName::unflattenFromString)
       return JSONObject()
         .put("microphone", granted(Manifest.permission.RECORD_AUDIO))
         // Before Android 17 the local network needs no permission.
         .put("localNetwork", Build.VERSION.SDK_INT < 37 || granted(LOCAL_NETWORK))
         .put("localNetworkNeeded", Build.VERSION.SDK_INT >= 37)
         .put("keyboardEnabled", enabled)
-        .put("keyboardSelected", enabled && current?.startsWith("$packageName/") == true)
+        .put("keyboardSelected", enabled && current == keyboard)
         .put("bubbleEnabled", bubbleEnabled())
+        .put("notifications", NoteService.canBeSeen(this@MainActivity))
+        .put("tileAdded", YapprTileService.added(this@MainActivity))
+        .put("tileOffered", Build.VERSION.SDK_INT >= 33)
+        .put("voice", Voice.status(this@MainActivity))
         .toString()
     }
 
@@ -237,27 +271,85 @@ class MainActivity : TauriActivity() {
       return requested
     }
 
-    /** Asks for "microphone" or "localNetwork". */
+    /** The same for how a note can't be recorded yet. */
+    @JavascriptInterface
+    fun takeTileRequest(): Boolean {
+      val requested = tileRequested
+      tileRequested = false
+      return requested
+    }
+
+    /** The same for the history: an entry's number, 0 for the list, or -1. */
+    @JavascriptInterface
+    fun takeHistoryRequest(): Long {
+      val requested = historyRequested
+      historyRequested = NONE
+      return requested
+    }
+
+    /** The same for the page about other keyboards. */
+    @JavascriptInterface
+    fun takeVoiceRequest(): Boolean {
+      val requested = voiceRequested
+      voiceRequested = false
+      return requested
+    }
+
+    /** Opens the system's list of keyboards, and leaves Yappr's as it is. */
+    @JavascriptInterface
+    fun openInputMethods() {
+      runOnUiThread { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
+    }
+
+    /** Asks for "microphone", "localNetwork" or "notifications". */
     @JavascriptInterface
     fun requestPermission(which: String) {
-      val permission = if (which == "microphone") Manifest.permission.RECORD_AUDIO else LOCAL_NETWORK
+      val permission = when (which) {
+        "microphone" -> Manifest.permission.RECORD_AUDIO
+        "notifications" -> NOTIFICATIONS
+        else -> LOCAL_NETWORK
+      }
       runOnUiThread {
+        // Turned off in the settings, or older than the question.
+        if (permission == NOTIFICATIONS && (Build.VERSION.SDK_INT < 33 || granted(permission))) {
+          startActivity(NoteService.settings(this@MainActivity))
+          return@runOnUiThread
+        }
         permissionAskedAt = SystemClock.elapsedRealtime()
         requestPermissions(arrayOf(permission), REQUEST_FROM_SETUP)
       }
     }
 
     /**
-     * Turns the "bubble" or the "keyboard" off, or back on. False if only
+     * Turns the "bubble" or the "keyboard" off, or back on, or whether other apps
+     * get an answer to their "requests" for a text. False if only
      * Android's settings can do that, which is always so for turning on the
      * bubble. The keyboard comes back in a moment if it was on before.
      */
     @JavascriptInterface
     fun turn(which: String, on: Boolean): Boolean {
       if (which == "bubble") return !on && YapprBubbleService.turnOff()
+      if (which == "requests") {
+        Voice.answer(this@MainActivity, on)
+        return true
+      }
       if (keyboardOffered == on) return false
       keyboardOffered = on
       return true
+    }
+
+    /** Asks Android to put the tile into Quick Settings. */
+    @JavascriptInterface
+    fun addTile() {
+      if (Build.VERSION.SDK_INT < 33) return
+      runOnUiThread {
+        getSystemService(StatusBarManager::class.java).requestAddTileService(
+          ComponentName(this@MainActivity, YapprTileService::class.java),
+          getString(R.string.tile_name),
+          Icon.createWithResource(this@MainActivity, R.drawable.ic_keyboard_mic),
+          mainExecutor,
+        ) {}
+      }
     }
 
     /** Opens the system's list of keyboards, where Yappr's is turned on. */
@@ -302,6 +394,12 @@ class MainActivity : TauriActivity() {
   companion object {
     const val EXTRA_SETUP = "setup"
     const val EXTRA_KEYBOARD = "keyboard"
+    const val EXTRA_TILE = "tile"
+    const val EXTRA_ENTRY = "entry"
+    private const val NONE = -1L
+    private const val LIST = 0L
+    private const val NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS"
+    const val EXTRA_VOICE = "voice"
     private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
     private const val REQUEST_AT_LAUNCH = 4701
     private const val REQUEST_FROM_SETUP = 4702

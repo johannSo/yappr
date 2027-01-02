@@ -5,13 +5,17 @@ use super::{
     code::Code,
     identity::{Clients, Identity, Servers},
     protocol::{About, Inserted, Kind, Manage, Refusal, Status, Typing},
+    reach::Reach,
     server::{Host, InsertAnswer, Server},
 };
 use crate::{
     engine::CancelToken,
     paths::testing::Temp,
     recording::Recording,
-    worker::{Answer, Job, Problem, Request, Transcriber, Worker, fake::Fixed},
+    worker::{
+        Answer, Job, Problem, Request, Transcriber, Worker,
+        fake::{Fixed, always},
+    },
 };
 use std::{
     net::{IpAddr, Ipv4Addr},
@@ -57,6 +61,7 @@ struct Desktop {
     server: Option<Server>,
     log: Arc<Mutex<Vec<String>>>,
     port: u16,
+    reach: Reach,
 }
 
 fn about(name: &str) -> About {
@@ -68,9 +73,13 @@ fn about(name: &str) -> About {
 
 impl Desktop {
     fn new(text: &str, takes: u64) -> Self {
+        Self::at(Reach::default(), text, takes)
+    }
+
+    fn at(reach: Reach, text: &str, takes: u64) -> Self {
         let engine = Fixed::new(text, Duration::from_millis(takes));
         let log = engine.log.clone();
-        let worker = Worker::start(Box::new(engine), Some("m".into()), Duration::from_secs(60));
+        let worker = Worker::start(always(engine), Some("m".into()), Duration::from_secs(60));
         let mut desktop = Self {
             temp: Temp::new(),
             runtime: super::runtime().unwrap(),
@@ -83,6 +92,7 @@ impl Desktop {
             server: None,
             log,
             port: 0,
+            reach,
         };
         desktop.turn_on();
         desktop
@@ -96,6 +106,7 @@ impl Desktop {
             clients,
             about("desktop"),
             self.port,
+            self.reach.clone(),
             self.desk.clone(),
             self.status.subscribe(),
         ));
@@ -156,11 +167,20 @@ impl Laptop {
     }
 
     fn dictate(&self, recording: &Arc<Recording>) -> (mpsc::Receiver<Answer>, CancelToken) {
+        self.ask(recording, false)
+    }
+
+    fn ask(
+        &self,
+        recording: &Arc<Recording>,
+        can_wait: bool,
+    ) -> (mpsc::Receiver<Answer>, CancelToken) {
         let (tx, rx) = mpsc::channel();
         let cancel = CancelToken::new();
         self.remote.transcribe(Request {
             recording: recording.clone(),
             languages: vec!["en".into()],
+            can_wait,
             cancel: cancel.clone(),
             answer: Box::new(move |a| tx.send(a).unwrap()),
         });
@@ -274,6 +294,27 @@ fn a_code_has_the_addresses_of_the_network_it_is_in_now() {
     assert!(at(&[]).is_none());
     // Coming back doesn't make a new one either.
     assert_eq!(at(HOME).unwrap().0, home);
+}
+
+#[test]
+fn behind_another_port_devices_learn_the_way_from_outside() {
+    let reach = Reach::Told {
+        addresses: HOME.to_vec(),
+        port: Some(8000),
+    };
+    let desktop = Desktop::at(reach, "hi", 0);
+    let (code, _) = desktop.server().code().unwrap();
+    assert_eq!(code.addresses, ["192.168.1.20:8000"]);
+    let known = desktop.pair(desktop.port).unwrap().addresses;
+    assert!(known.contains(&"192.168.1.20:8000".to_owned()), "{known:?}");
+    assert!(
+        known.contains(&"desktop.local:8000".to_owned()),
+        "{known:?}"
+    );
+    // Nothing from inside, except the way this test came.
+    let inside = format!(":{}", desktop.port);
+    let inside: Vec<_> = known.iter().filter(|a| a.ends_with(&inside)).collect();
+    assert_eq!(inside, [&format!("127.0.0.1:{}", desktop.port)]);
 }
 
 #[test]
@@ -441,6 +482,26 @@ fn a_connection_lost_while_transcribing_does_not_lose_anything() {
     pulled_cable(Duration::from_millis(500), Duration::from_millis(300));
 }
 
+/// A recording that crashes the other computer would do so every time.
+#[test]
+fn a_connection_that_is_lost_again_and_again_is_given_up() {
+    let (mut desktop, laptop) = together("hi", 60_000);
+    let (answer, _) = laptop.dictate(&Recording::complete(speech()));
+    let mut lost = 0;
+    let given_up = loop {
+        std::thread::sleep(Duration::from_millis(300));
+        desktop.turn_off();
+        lost += 1;
+        desktop.turn_on();
+        if let Ok(answer) = answer.recv_timeout(Duration::from_millis(200)) {
+            break answer;
+        }
+        assert!(lost < 6, "it is still being sent");
+        laptop.wait_for(Link::Connected);
+    };
+    assert_eq!((given_up, lost), (Err(Problem::Unreachable), 3));
+}
+
 #[test]
 fn cancelling_reaches_the_desktop() {
     let (desktop, laptop) = together("hi", 5_000);
@@ -476,6 +537,28 @@ fn two_laptops_at_once_each_get_their_own_answer() {
     assert_eq!(b.recv_timeout(SOON).unwrap(), Ok(None));
     assert_eq!(c.recv_timeout(SOON).unwrap(), hi());
     assert_eq!(desktop.server().connected().len(), 2);
+}
+
+#[test]
+fn a_file_from_one_laptop_waits_for_a_dictation_from_another() {
+    let (desktop, first) = together("hi", 600);
+    let second = Laptop::new(&desktop, desktop.pair(desktop.port).unwrap());
+    second.wait_for(Link::Connected);
+    let (file, _) = first.ask(&Recording::complete(speech()), true);
+    let transcribed = || {
+        let log = desktop.log.lock().unwrap();
+        log.iter().filter(|l| *l == "transcribe m").count()
+    };
+    let started = Instant::now();
+    while transcribed() == 0 {
+        assert!(started.elapsed() < SOON);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let (dictation, _) = second.dictate(&Recording::complete(speech()));
+    assert_eq!(dictation.recv_timeout(SOON).unwrap(), hi());
+    assert!(file.try_recv().is_err());
+    assert_eq!(file.recv_timeout(SOON).unwrap(), hi());
+    assert_eq!(transcribed(), 3, "the file began twice");
 }
 
 #[test]

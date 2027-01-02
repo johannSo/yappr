@@ -1,4 +1,4 @@
-//! The part of Settings about getting text into apps.
+//! The part of Settings about how text looks and how it gets into apps.
 
 use super::{
     main_window::Main,
@@ -14,7 +14,7 @@ use yappr_core::{
         script::{self, Problem},
         tools::{self, Job},
     },
-    settings::{Insert, TypingTool},
+    settings::{Insert, Numbers, TypingTool},
     view::View,
 };
 
@@ -37,6 +37,16 @@ fn way_name(way: Insert) -> &'static str {
         Insert::ShiftInsert => "Pasting with Shift+Insert",
         Insert::Script => "My own script",
         Insert::None => "Clipboard only",
+    }
+}
+
+const NUMBERS: [Numbers; 3] = [Numbers::AsHeard, Numbers::Digits, Numbers::Words];
+
+fn numbers_name(numbers: Numbers) -> &'static str {
+    match numbers {
+        Numbers::AsHeard => "As the model writes them",
+        Numbers::Digits => "As digits, like 3",
+        Numbers::Words => "As words, like three",
     }
 }
 
@@ -164,6 +174,43 @@ impl Main {
         let items = items.collect();
         let place = self.spots.below("typing-tool");
         self.open_menu(place, 260., None, items, window, cx);
+    }
+
+    fn open_numbers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = self.view.settings.dictation.numbers;
+        let items = NUMBERS.map(|numbers| {
+            Item::new(numbers_name(numbers), move |this, _, _| {
+                this.change(move |s| s.dictation.numbers = numbers);
+            })
+            .chosen(numbers == chosen)
+        });
+        let place = self.spots.below("numbers");
+        self.open_menu(place, 280., None, items.into(), window, cx);
+    }
+
+    /// What Yappr changes in the words of a model.
+    pub fn spoken_rows(&self, t: &Theme, cx: &mut Context<Self>) -> [AnyElement; 2] {
+        let s = &self.view.settings.dictation;
+        let symbols = self.switch_row(
+            "spoken-symbols",
+            "Spoken symbols",
+            "Say “new line”, “at sign” or “underscore”, in English or German",
+            s.spoken_symbols,
+            t,
+            cx,
+            |this, on, _, _| this.change(move |s| s.dictation.spoken_symbols = on),
+        );
+        let numbers = parts::row(t)
+            .pr(px(14.))
+            .child(parts::two_lines("Numbers", "In English and German", t))
+            .child(
+                parts::dropdown("numbers", numbers_name(s.numbers), true, t)
+                    .relative()
+                    .w(px(260.))
+                    .child(self.spots.mark("numbers"))
+                    .on_click(cx.listener(|this, _, window, cx| this.open_numbers(window, cx))),
+            );
+        [symbols.into_any_element(), numbers.into_any_element()]
     }
 
     /// How text gets into apps, and below it only what matters for that.

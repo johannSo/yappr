@@ -7,8 +7,9 @@
 
 use super::{fields::Focus, keyboard::Keyboard, memory::Memory};
 use crate::{
-    insert::{Environment, Outcome, tools::Keys},
+    insert::{Environment, Outcome, Way, tools::Keys},
     settings::Insert,
+    spoken::on_one_line,
 };
 use async_io::block_on;
 use std::time::Duration;
@@ -29,6 +30,8 @@ trait Ways {
     fn insert_in_field(&mut self, text: &str) -> Tried;
     /// Makes sure that keys can be pressed. May ask the user.
     fn get_keyboard(&mut self) -> Result<(), String>;
+    /// Whether pasting a line break could run something.
+    fn may_run_lines(&mut self) -> bool;
     fn copy(&mut self, text: &str) -> Result<(), String>;
     fn press_paste(&mut self) -> Tried;
 }
@@ -50,7 +53,12 @@ fn insert(ways: &mut dyn Ways, text: &str, how: Insert) -> Outcome {
         log::info!("no keyboard to paste with: {e}");
         may_paste = false;
     }
-    if let Err(e) = ways.copy(text) {
+    let line =
+        (may_paste && text.contains('\n') && ways.may_run_lines()).then(|| on_one_line(text));
+    if line.as_deref() == Some("") {
+        return Outcome::Inserted;
+    }
+    if let Err(e) = ways.copy(line.as_deref().unwrap_or(text)) {
         log::warn!("{e}");
         return Outcome::Failed;
     }
@@ -92,17 +100,19 @@ impl Gnome {
         &mut self,
         environment: &Environment,
         text: &str,
-        how: Insert,
+        way: &Way,
         copy: &dyn Fn(&str) -> Result<(), String>,
     ) -> Outcome {
         let mut ways = Real {
             environment,
             memory: &self.memory,
             keyboard: self.keyboard.take(),
-            keys: Keys::chosen(how),
+            keys: Keys::chosen(way.insert),
+            terminal: None,
+            guards_lines: way.guards_lines,
             copy,
         };
-        let outcome = insert(&mut ways, text, how);
+        let outcome = insert(&mut ways, text, way.insert);
         self.keyboard = ways.keyboard.and_then(|keyboard| {
             if keyboard.remembered {
                 block_on(keyboard.close());
@@ -122,6 +132,9 @@ struct Real<'a> {
     /// What the focused app pastes with. `None` until someone looked, unless
     /// the user chose the keys.
     keys: Option<Keys>,
+    /// Whether the focused app is one, if someone looked and could tell.
+    terminal: Option<bool>,
+    guards_lines: bool,
     copy: &'a dyn Fn(&str) -> Result<(), String>,
 }
 
@@ -130,6 +143,7 @@ impl Ways for Real<'_> {
         block_on(async {
             match Focus::find(self.environment).await {
                 Ok(focus) => {
+                    self.terminal = Some(focus.terminal);
                     self.keys = Some(Keys::usual(focus.terminal));
                     focus.insert(text).await
                 }
@@ -149,7 +163,8 @@ impl Ways for Real<'_> {
             if self.keys.is_none() {
                 // Before a question takes the keyboard away from the app.
                 let focus = Focus::find(self.environment).await;
-                self.keys = Some(Keys::usual(focus.is_ok_and(|f| f.terminal)));
+                self.terminal = focus.ok().map(|f| f.terminal);
+                self.keys = Some(Keys::usual(self.terminal == Some(true)));
             }
             if let Some(keyboard) = self.keyboard.take()
                 && keyboard.is_open().await
@@ -160,6 +175,18 @@ impl Ways for Real<'_> {
             self.keyboard = Some(Keyboard::open(self.environment, self.memory).await?);
             Ok(())
         })
+    }
+
+    fn may_run_lines(&mut self) -> bool {
+        if !self.guards_lines {
+            return false;
+        }
+        if self.terminal.is_none() {
+            let focus = block_on(Focus::find(self.environment));
+            self.terminal = focus.ok().map(|f| f.terminal);
+        }
+        // Terminals don't paste with Ctrl+V.
+        self.terminal.unwrap_or(self.keys != Some(Keys::CtrlV))
     }
 
     fn copy(&mut self, text: &str) -> Result<(), String> {
@@ -187,6 +214,7 @@ mod tests {
         paste: Tried,
         steps: Vec<&'static str>,
         clipboard: Option<String>,
+        runs_lines: bool,
     }
 
     impl Default for Fake {
@@ -198,6 +226,7 @@ mod tests {
                 paste: Tried::Done,
                 steps: Vec::new(),
                 clipboard: None,
+                runs_lines: false,
             }
         }
     }
@@ -210,6 +239,9 @@ mod tests {
         fn get_keyboard(&mut self) -> Result<(), String> {
             self.steps.push("keyboard");
             self.keyboard.clone()
+        }
+        fn may_run_lines(&mut self) -> bool {
+            self.runs_lines
         }
         fn copy(&mut self, text: &str) -> Result<(), String> {
             self.steps.push("copy");
@@ -246,6 +278,34 @@ mod tests {
         let mut ways = Fake::default();
         assert_eq!(insert(&mut ways, "hi", Insert::Type), Outcome::Inserted);
         assert_eq!(ways.steps, ["field", "keyboard", "copy", "paste"]);
+    }
+
+    #[test]
+    fn a_line_break_is_only_pasted_where_it_runs_nothing() {
+        let paste = |runs_lines, keyboard, text| {
+            let mut ways = Fake {
+                keyboard,
+                runs_lines,
+                ..Fake::default()
+            };
+            let outcome = insert(&mut ways, text, Insert::Type);
+            (outcome, ways.clipboard)
+        };
+        let clipboard = |text: &str| Some(text.to_owned());
+        assert_eq!(
+            paste(false, Ok(()), "a\nb"),
+            (Outcome::Inserted, clipboard("a\nb"))
+        );
+        assert_eq!(
+            paste(true, Ok(()), "a\nb"),
+            (Outcome::Inserted, clipboard("a b"))
+        );
+        assert_eq!(paste(true, Ok(()), "\n"), (Outcome::Inserted, None));
+        // Then someone pastes it by hand and sees where.
+        assert_eq!(
+            paste(true, Err("declined".into()), "a\nb"),
+            (Outcome::Copied, clipboard("a\nb"))
+        );
     }
 
     #[test]

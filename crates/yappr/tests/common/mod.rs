@@ -16,12 +16,18 @@ use std::{
 };
 use yappr_core::{
     catalog::catalog,
+    clean_up,
     download::{MODEL_HOST, Stop, Store, agent},
     history::{Entry, History},
     paths::Paths,
 };
 
 pub const MODEL: &str = "whisper-tiny.en";
+
+/// What the engine hears when there's a model for clean-up, and what that makes
+/// of it.
+pub const SPOKEN: &str = "Um, we need the the door on Monday. ";
+pub const CLEANED: &str = "We need the door on Monday.";
 
 pub struct Computer {
     pub name: String,
@@ -35,6 +41,13 @@ pub struct Computer {
 pub fn speech(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../assets/speech")
+        .join(name)
+}
+
+/// The start of the same speech, as different apps would save it.
+pub fn voice_file(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../yappr-core/tests/files")
         .join(name)
 }
 
@@ -162,6 +175,49 @@ impl Computer {
         self
     }
 
+    /// One that writes along while someone speaks.
+    pub fn with_live_model(self) -> Self {
+        let model = catalog().get("moonshine-streaming-tiny").unwrap();
+        let models = self.paths().models();
+        fs::create_dir_all(&models).unwrap();
+        let file = fs::File::create(models.join(&model.file().filename)).unwrap();
+        file.set_len(model.file().size).unwrap();
+        let file = self.paths().settings();
+        let before = fs::read_to_string(&file).unwrap();
+        fs::write(file, before.replace(MODEL, &model.id)).unwrap();
+        self
+    }
+
+    /// Clean-up is on, and a script is the model. It does what the file `mode`
+    /// says: [`good`](Self::clean_up_is) at first.
+    pub fn with_clean_up(mut self) -> Self {
+        let models = self.paths().models();
+        fs::create_dir_all(&models).unwrap();
+        let kept = clean_up::Kept::new(&models, "");
+        let file = fs::File::create(kept.path()).unwrap();
+        file.set_len(clean_up::SIZE).unwrap();
+        self.clean_up_is("good");
+        let program = self.root.join("pretended");
+        write_program(&program, include_str!("clean_up.sh"));
+        self.set("YAPPR_TEST_CLEAN_UP", program.display().to_string());
+        self.set("YAPPR_TEST_ENGINE", SPOKEN);
+        self.change_settings("[dictation]\nclean_up = true");
+        self
+    }
+
+    pub fn clean_up_is(&self, mode: &str) {
+        fs::write(self.root.join("mode"), mode).unwrap();
+    }
+
+    /// How often the script was started, and how many texts it got.
+    pub fn clean_ups(&self) -> (usize, usize) {
+        let lines = |name: &str| {
+            let file = fs::read_to_string(self.root.join(name));
+            file.unwrap_or_default().lines().count()
+        };
+        (lines("starts"), lines("texts"))
+    }
+
     /// The real speech engine.
     pub fn with_real_engine(mut self) -> Self {
         self.env.retain(|(k, _)| k != "YAPPR_TEST_ENGINE");
@@ -226,13 +282,22 @@ impl Computer {
     }
 
     pub fn start(&mut self) -> &mut Self {
+        self.start_with(&["--background"])
+    }
+
+    /// The same as the only thing it does, as in the container.
+    pub fn serve(&mut self) -> &mut Self {
+        self.start_with(&["serve", "--foreground"])
+    }
+
+    fn start_with(&mut self, args: &[&str]) -> &mut Self {
         let log = fs::File::options()
             .create(true)
             .append(true)
             .open(self.root.join("log"))
             .unwrap();
         let process = self
-            .command(&["--background"])
+            .command(args)
             .stdin(Stdio::null())
             .stdout(log.try_clone().unwrap())
             .stderr(log)
@@ -255,6 +320,14 @@ impl Computer {
             assert!(killed.unwrap().success());
             process.wait().unwrap();
         }
+    }
+
+    /// Asks nicely, as `docker stop` does.
+    pub fn terminate(&mut self) -> bool {
+        let process = self.process.as_ref().unwrap().id().to_string();
+        let asked = Command::new("kill").args(["-TERM", &process]).status();
+        assert!(asked.unwrap().success());
+        self.wait_for_exit()
     }
 
     pub fn wait_for_exit(&mut self) -> bool {

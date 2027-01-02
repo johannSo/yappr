@@ -14,21 +14,35 @@ import org.json.JSONObject
 
 /**
  * The way into Rust, where everything is decided (`src-tauri/src/android.rs`,
- * `crates/yappr-phone`). The app, the keyboard and the bubble share it.
+ * `crates/yappr-phone`). The app, the keyboard, the bubble and the tile share it.
  *
- * Everything here belongs to the main thread, except [audio].
+ * Everything here belongs to the main thread, except [audio] and what a
+ * [SharedFile] needs.
  */
 object Phone {
   /** Where someone speaks. The numbers are the same in `android.rs`. */
-  enum class Place(val key: String) { APP("app"), KEYBOARD("keyboard"), BUBBLE("bubble") }
+  enum class Place(val key: String) {
+    APP("app"),
+    KEYBOARD("keyboard"),
+    BUBBLE("bubble"),
+    TILE("tile"),
+    VOICE_METHOD("voice-method"),
+    VOICE_REQUEST("voice-request"),
+  }
+
+  /** What a tap on the tile does, in the order of `tile.rs`. */
+  enum class Tap { NOTHING, STOP, UNLOCK, BUSY, APP, START }
 
   interface Listener {
     /** The connection or a setting changed: see [link]. */
     fun onLink() {}
-    /** Puts text at the cursor. False if it certainly isn't there. */
-    fun type(text: String): Boolean
+    /** Puts a dictation's text at the cursor. False if it certainly isn't there. */
+    fun type(id: Long, text: String): Boolean
     fun onEvent(event: JSONObject)
   }
+
+  /** Something is being recorded already. */
+  const val BUSY = -1L
 
   private val main = Handler(Looper.getMainLooper())
   private val listeners = mutableMapOf<Place, Listener>()
@@ -86,6 +100,11 @@ object Phone {
     if (listener == null) listeners.remove(place) else listeners[place] = listener
   }
 
+  /** Unless someone else is listening there by now. */
+  fun forget(place: Place, listener: Listener) {
+    if (listeners[place] === listener) listeners.remove(place)
+  }
+
   private fun remember(snapshot: JSONObject) {
     val computers = snapshot.optJSONArray("computers")
     val transcriber = (0 until (computers?.length() ?: 0))
@@ -107,7 +126,7 @@ object Phone {
     val listener = listeners[place]
     if (type == "text") {
       val text = event.optString("text")
-      val typed = listener?.type(text) == true
+      val typed = listener?.type(event.optLong("id"), text) == true
       if (!typed) copy(text)
       nativeTyped(event.optLong("id"))
       event.put("copied", !typed)
@@ -141,13 +160,26 @@ object Phone {
   fun leave(place: Place) = nativeLeave(place.ordinal)
   fun reconnect() = nativeReconnect()
 
-  /** The recording's number, or 0 if there can't be one now. */
+  /** The recording's number, 0 if there can't be one, or [BUSY]. */
   fun start(place: Place, toComputer: Boolean, private: Boolean) =
     nativeStart(place.ordinal, toComputer, private)
+  /** What a tap on the tile has to do now. */
+  fun tap(locked: Boolean, microphone: Boolean, notifications: Boolean) =
+    Tap.entries[nativeTap(locked, microphone, notifications)]
   /** 16 kHz, one channel, 16 bits. From the microphone's thread. */
   fun audio(id: Long, pcm: ByteArray) = nativeAudio(id, pcm)
   fun stop(id: Long) = nativeStop(id)
   fun cancel(id: Long) = nativeCancel(id)
+
+  /** Another app shares a recording. Its number, or 0 if there can't be one. */
+  fun share() = nativeShare()
+  /** How long the file says it is. False if the rest isn't needed. */
+  fun sharedLength(id: Long, microseconds: Long) = nativeSharedLength(id, microseconds)
+  /** False if the rest isn't needed. The encoding is one of `AudioFormat`. */
+  fun sharedSound(id: Long, rate: Int, channels: Int, encoding: Int, pcm: ByteArray) =
+    nativeSharedSound(id, rate, channels, encoding, pcm)
+  /** That was all of it, or all that could be read. Takes a while. */
+  fun shared(id: Long, whole: Boolean) = nativeShared(id, whole)
 
   fun levels() = nativeLevels()
   /** From 0 to 1. */
@@ -164,10 +196,19 @@ object Phone {
   @JvmStatic private external fun nativeLeave(place: Int)
   @JvmStatic private external fun nativeReconnect()
   @JvmStatic private external fun nativeStart(place: Int, toComputer: Boolean, private: Boolean): Long
+  @JvmStatic private external fun nativeTap(
+    locked: Boolean, microphone: Boolean, notifications: Boolean,
+  ): Int
   @JvmStatic private external fun nativeAudio(id: Long, pcm: ByteArray)
   @JvmStatic private external fun nativeStop(id: Long)
   @JvmStatic private external fun nativeCancel(id: Long)
   @JvmStatic private external fun nativeTyped(id: Long)
+  @JvmStatic private external fun nativeShare(): Long
+  @JvmStatic private external fun nativeSharedLength(id: Long, microseconds: Long): Boolean
+  @JvmStatic private external fun nativeSharedSound(
+    id: Long, rate: Int, channels: Int, encoding: Int, pcm: ByteArray,
+  ): Boolean
+  @JvmStatic private external fun nativeShared(id: Long, whole: Boolean)
   @JvmStatic private external fun nativeLevels(): Long
   @JvmStatic private external fun nativeLoudness(): Float
   @JvmStatic private external fun nativeDots(

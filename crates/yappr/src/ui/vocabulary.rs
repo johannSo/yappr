@@ -68,7 +68,7 @@ fn explain(refused: Refused) -> &'static str {
 }
 
 /// Undoes a deletion, unless it's back already.
-fn put_back<T: PartialEq>(list: &mut Vec<T>, at: usize, item: T) {
+pub(super) fn put_back<T: PartialEq>(list: &mut Vec<T>, at: usize, item: T) {
     if !list.contains(&item) {
         list.insert(at.min(list.len()), item);
     }
@@ -223,7 +223,7 @@ impl Main {
             .terms
             .iter()
             .rev()
-            .map(|word| self.word_pill(word, t, cx))
+            .map(|word| self.word_pill(word, Self::delete_word, t, cx))
             .collect();
         let replacements: Vec<_> = vocabulary
             .replacements
@@ -283,7 +283,13 @@ impl Main {
         self.scrolling(self.title("Vocabulary", t, cx), body)
     }
 
-    fn word_pill(&self, word: &str, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn word_pill(
+        &self,
+        word: &str,
+        delete: fn(&mut Self, &str, &mut Context<Self>),
+        t: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let gone = word.to_owned();
         div()
             .flex()
@@ -303,7 +309,7 @@ impl Main {
                     format!("Delete {word}"),
                     t,
                 )
-                .on_click(cx.listener(move |this, _, _, cx| this.delete_word(&gone, cx))),
+                .on_click(cx.listener(move |this, _, _, cx| delete(this, &gone, cx))),
             )
     }
 

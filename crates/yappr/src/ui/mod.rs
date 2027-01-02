@@ -1,20 +1,26 @@
 //! Everything that can be seen. This is the only place that knows GPUI, and
 //! it only reads the app's current view and sends it wishes.
 
+mod clean_up;
 mod computers;
 mod dictation;
 mod dot_view;
+mod file;
 mod gnome;
 mod grades;
 mod handy;
 mod history;
 mod inserting;
+mod live_text;
 mod main_window;
 mod menu;
 mod models;
+mod order;
+mod output;
 mod overlay;
 mod parts;
 mod picker;
+mod plugins;
 mod qr;
 mod settings;
 mod setup;
@@ -86,9 +92,9 @@ pub fn run(core: Core, window: bool) -> End {
             {
                 log::error!("the fonts can't be used: {e:#}");
             }
-            theme::follow_desktop(cx);
-            menu::init(cx);
             let view = core.view();
+            theme::start(view.settings.theme, cx);
+            menu::init(cx);
             let shown = view.show;
             let live = cx.new(|_| Live { core, view });
             cx.set_global(Running {
@@ -107,6 +113,7 @@ pub fn run(core: Core, window: bool) -> End {
                             live.view = live.core.view();
                             cx.notify();
                         });
+                        theme::choose(live.read(cx).view.settings.theme, cx);
                         let open = cx.global::<Running>().window;
                         let open = open.is_some_and(|w| w.update(cx, |_, _, _| ()).is_ok());
                         with_window.store(open, Ordering::Relaxed);

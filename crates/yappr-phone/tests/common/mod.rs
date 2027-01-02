@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -16,9 +16,13 @@ use yappr_core::{
         code::Code,
         identity::{Clients, Identity},
         protocol::{About, Inserted, Kind, Manage, Status, Typing},
+        reach::Reach,
         server::{Host, InsertAnswer, Server},
     },
-    worker::{Job, Worker, fake::Fixed},
+    worker::{
+        Job, Problem, Worker,
+        fake::{Fixed, always},
+    },
 };
 use yappr_phone::{Event, Phone};
 
@@ -29,11 +33,16 @@ pub struct Desk {
     languages: Mutex<Vec<Vec<String>>>,
     /// How long typing takes.
     slow: Duration,
+    /// Says that every recording was cancelled, though nobody did that.
+    confused: AtomicBool,
 }
 
 impl Host for Desk {
     fn transcribe(&self, job: Job) {
         self.languages.lock().unwrap().push(job.languages.clone());
+        if self.confused.load(Ordering::Relaxed) {
+            return (job.answer)(Err(Problem::Cancelled));
+        }
         self.worker.submit(job);
     }
     fn prepare(&self) {}
@@ -54,7 +63,10 @@ pub struct Computer {
     clients: Arc<Clients>,
     server: Option<Server>,
     pub status: tokio::sync::watch::Sender<Status>,
-    _runtime: tokio::runtime::Runtime,
+    runtime: tokio::runtime::Runtime,
+    dir: PathBuf,
+    name: String,
+    port: u16,
 }
 
 impl Computer {
@@ -64,12 +76,13 @@ impl Computer {
         let dir = dir.join(name);
         fs::create_dir_all(&dir).unwrap();
         let engine = Fixed::new(words, Duration::from_millis(transcribing));
-        let worker = Worker::start(Box::new(engine), Some("m".into()), Duration::from_secs(60));
+        let worker = Worker::start(always(engine), Some("m".into()), Duration::from_secs(60));
         let desk = Arc::new(Desk {
             worker,
             typed: Mutex::default(),
             languages: Mutex::default(),
             slow: Duration::from_millis(typing),
+            confused: AtomicBool::new(false),
         });
         let runtime = yappr_link::runtime().unwrap();
         let status = tokio::sync::watch::channel(Status {
@@ -77,27 +90,37 @@ impl Computer {
             ..Status::default()
         })
         .0;
-        let clients = Arc::new(Clients::load(&dir).unwrap());
-        let server = runtime
-            .block_on(Server::start(
-                Arc::new(Identity::load_or_create(&dir).unwrap()),
-                clients.clone(),
-                About {
-                    name: name.into(),
-                    kind: Kind::Computer,
-                },
-                0,
-                desk.clone(),
-                status.subscribe(),
-            ))
-            .unwrap();
-        Self {
+        let mut computer = Self {
             desk,
-            clients,
-            server: Some(server),
+            clients: Arc::new(Clients::load(&dir).unwrap()),
+            server: None,
             status,
-            _runtime: runtime,
-        }
+            runtime,
+            dir,
+            name: name.into(),
+            port: 0,
+        };
+        computer.turn_on();
+        computer
+    }
+
+    /// At the same port as before.
+    pub fn turn_on(&mut self) {
+        let server = self.runtime.block_on(Server::start(
+            Arc::new(Identity::load_or_create(&self.dir).unwrap()),
+            self.clients.clone(),
+            About {
+                name: self.name.clone(),
+                kind: Kind::Computer,
+            },
+            self.port,
+            Reach::default(),
+            self.desk.clone(),
+            self.status.subscribe(),
+        ));
+        let server = server.unwrap();
+        self.port = server.port();
+        self.server = Some(server);
     }
 
     pub fn port(&self) -> u16 {
@@ -115,6 +138,16 @@ impl Computer {
     pub fn let_phone_type(&self) {
         let phone = self.clients.list()[0].id.clone();
         self.clients.let_type(&phone, true).unwrap();
+    }
+
+    pub fn confuse(&self) {
+        self.desk.confused.store(true, Ordering::Relaxed);
+    }
+
+    /// As if someone removed it in the window.
+    pub fn forget_phone(&self) {
+        let phone = self.clients.list()[0].id.clone();
+        self.server.as_ref().unwrap().revoke(&phone).unwrap();
     }
 
     pub fn turn_off(&mut self) {
@@ -168,6 +201,7 @@ pub fn end(events: &Events, id: u64) -> Event {
         let end = events.iter().find(|e| match e {
             Event::Text { id: i, .. }
             | Event::There { id: i, .. }
+            | Event::Saved { id: i, .. }
             | Event::Nothing { id: i, .. }
             | Event::Failed { id: i, .. } => *i == id,
             _ => false,

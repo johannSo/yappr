@@ -35,6 +35,59 @@ fn speaking_types_the_words() {
     assert!(c.refuse(&["start"]).contains("isn't running"));
 }
 
+/// The engine writes along, but only the whole text ever leaves the program.
+#[test]
+fn unfinished_words_stay_in_the_program() {
+    let mut c = Computer::new("laptop").with_live_model();
+    c.set("YAPPR_TEST_ENGINE", "Ask not what your country. ");
+    c.start().dictate(2.5);
+    c.until_typed("Ask not what your country.");
+    assert!(c.log().contains("live text begins"), "{}", c.log());
+    assert_eq!(c.history().len(), 1);
+    for file in c.files_with("Ask not") {
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        let known = name == "typed.txt" || name.starts_with("yappr.db");
+        assert!(known, "{name}");
+    }
+    assert!(!c.log().contains("Ask"), "words never go into the log");
+}
+
+#[test]
+fn a_text_comes_out_the_way_you_like_it() {
+    let mut c = Computer::new("laptop").with_model();
+    c.set("YAPPR_TEST_ENGINE", "um, Words from, uh, Berlin");
+    c.change_settings(
+        "[output]\nleave_out = true\nletters = \"small\"\nfull_stop = \"always\"\nspace_after = true",
+    );
+    c.start().dictate(0.6);
+    c.until_typed("words from berlin.");
+    c.dictate(0.6);
+    c.until_typed("words from berlin. words from berlin.");
+    let typed = fs::read_to_string(c.root.join("typed.txt")).unwrap();
+    assert!(typed.ends_with(". "), "“{typed}” needs its space");
+    // The history has what was written.
+    let text = c.history().remove(0).text;
+    assert_eq!(text.as_deref(), Some("words from berlin. "));
+}
+
+#[test]
+fn spoken_symbols_and_numbers_are_written_once_they_are_wanted() {
+    let said = "Write to Joni at sign example dot com. New line. We need twenty-three chairs. ";
+    let mut c = Computer::new("laptop").with_model();
+    c.set("YAPPR_TEST_ENGINE", said);
+    c.start().dictate(0.6);
+    c.until_typed(said.trim());
+    c.kill();
+
+    fs::remove_file(c.root.join("typed.txt")).unwrap();
+    c.change_settings("[dictation]\nspoken_symbols = true\nnumbers = \"digits\"");
+    c.start().dictate(0.6);
+    let written = "Write to joni@example.com.\nWe need 23 chairs.";
+    c.until_typed(written);
+    let newest = c.history().remove(0).text.unwrap();
+    assert_eq!(newest.trim(), written, "the history has what was typed");
+}
+
 #[test]
 fn a_script_of_your_own_gets_the_words() {
     let mut c = Computer::new("laptop").with_model();
@@ -152,6 +205,38 @@ fn a_crash_leaves_nothing_in_the_way() {
 }
 
 #[test]
+fn what_was_said_survives_the_end_of_the_program() {
+    let mut c = Computer::new("laptop").with_model();
+    c.set("YAPPR_TEST_ENGINE_SECONDS", "30");
+    // While someone speaks, and then while the engine works on it.
+    for (count, stops) in [(1, false), (2, true)] {
+        c.start().run(&["start"]);
+        c.until_status("recording");
+        wait(0.8);
+        if stops {
+            c.run(&["stop"]);
+            c.until_status("transcribing");
+        }
+        c.kill();
+        c.start();
+        assert_eq!(c.history().len(), count);
+        c.kill();
+    }
+    c.start().run(&["start"]);
+    c.until_status("recording");
+    wait(0.8);
+    c.run(&["quit"]);
+    assert!(c.wait_for_exit());
+    c.start();
+    let kept = c.history();
+    assert_eq!(kept.len(), 3);
+    for entry in kept {
+        assert!(entry.has_recording && entry.problem.is_some(), "{entry:?}");
+    }
+    assert_eq!(c.typed(), "");
+}
+
+#[test]
 fn a_pulled_microphone_keeps_what_was_said() {
     let mut c = Computer::new("laptop").with_model();
     let clip = c.root.join("clip-unplugged.wav");
@@ -264,6 +349,33 @@ fn a_real_model_understands_real_speech() {
         text.contains("ask what you can do for your country"),
         "{text}"
     );
+    for name in [
+        "whatsapp.ogg",
+        "vorbis.ogg",
+        "speech.mp3",
+        "speech.m4a",
+        "lossless.m4a",
+        "speech.aac",
+        "speech.flac",
+        "speech.wav",
+    ] {
+        let file = common::voice_file(name).display().to_string();
+        let text = c.run(&["transcribe", &file, "--model", common::MODEL]);
+        // One of them sounds like a telephone, and this model is tiny.
+        assert!(text.contains("fellow America"), "{name}: {text}");
+    }
+}
+
+#[test]
+fn a_file_that_cant_be_transcribed_says_why() {
+    let c = Computer::new("laptop").with_model();
+    for (file, why) in [
+        (env!("CARGO_MANIFEST_PATH"), "can’t read this kind of file"),
+        ("/nowhere/voice.ogg", "can’t be opened"),
+    ] {
+        let said = c.refuse(&["transcribe", file]);
+        assert!(said.contains(file) && said.contains(why), "{said}");
+    }
 }
 
 #[test]

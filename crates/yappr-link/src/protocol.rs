@@ -73,6 +73,10 @@ pub enum ToServer {
     Start {
         id: u64,
         languages: Vec<String>,
+        /// It's part of an audio file, so dictations go first. Older servers
+        /// treat it like a dictation.
+        #[serde(default)]
+        can_wait: bool,
     },
     /// That was all of it: this many samples.
     Finish {
@@ -438,6 +442,7 @@ mod tests {
             ToServer::Start {
                 id: u64::MAX,
                 languages: vec!["de".into()],
+                can_wait: true,
             },
             ToServer::Insert {
                 id: 7,
@@ -450,6 +455,20 @@ mod tests {
             let text = serde_json::to_string(&message).unwrap();
             assert_eq!(serde_json::from_str::<ToServer>(&text).unwrap(), message);
         }
+    }
+
+    #[test]
+    fn what_older_neighbours_send_never_waits() {
+        let start = r#"{"type":"start","id":7,"languages":["de"]}"#;
+        let start: ToServer = serde_json::from_str(start).unwrap();
+        assert!(matches!(
+            start,
+            ToServer::Start {
+                id: 7,
+                can_wait: false,
+                ..
+            }
+        ));
     }
 
     #[test]

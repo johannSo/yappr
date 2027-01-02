@@ -16,6 +16,7 @@ use crate::{
     desktop,
     gnome::{insert::Gnome, memory::Memory},
     settings::{Dictation, Insert, TypingTool},
+    spoken::on_one_line,
     subprocess::{self, Output},
 };
 use clipboard::{Access, Board};
@@ -46,6 +47,9 @@ pub struct Way {
     pub insert: Insert,
     pub tool: TypingTool,
     pub script: Option<String>,
+    /// Someone can say "new line", and that must never send or run anything.
+    /// Without it, the few line breaks there are arrive as they always did.
+    pub guards_lines: bool,
 }
 
 impl From<&Dictation> for Way {
@@ -54,6 +58,7 @@ impl From<&Dictation> for Way {
             insert: settings.insert,
             tool: settings.typing_tool,
             script: settings.script.clone(),
+            guards_lines: settings.spoken_symbols,
         }
     }
 }
@@ -111,6 +116,15 @@ const CLIPBOARD_TIMEOUT: Duration = Duration::from_secs(5);
 const SELECTION_TIMEOUT: Duration = Duration::from_millis(500);
 /// Larger clipboards aren't carried around for a dictation.
 const LARGEST_CLIPBOARD: usize = 16 * 1024 * 1024;
+
+/// What gets the text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Focused {
+    Terminal,
+    Other,
+    /// Only some compositors say it.
+    Unknown,
+}
 
 /// Why a tool didn't do its part.
 enum Trouble {
@@ -360,7 +374,7 @@ impl Desktop {
         }
     }
 
-    fn terminal_is_focused(&self) -> bool {
+    fn focused(&self) -> Focused {
         let ask = |program: &str, arguments: &[&str]| {
             let out = self.run(program, arguments, None, Duration::from_secs(1));
             serde_json::from_slice::<Value>(&out.ok()?.stdout).ok()
@@ -368,7 +382,46 @@ impl Desktop {
         let class = ask("hyprctl", &["-j", "activewindow"])
             .and_then(|window| Some(window.get("class")?.as_str()?.to_owned()))
             .or_else(|| focused_in_sway(&ask("swaymsg", &["-r", "-t", "get_tree"])?));
-        class.is_some_and(|c| is_terminal(&c))
+        match class {
+            Some(class) if is_terminal(&class) => Focused::Terminal,
+            // The desktop itself has none.
+            Some(class) if !class.is_empty() => Focused::Other,
+            _ => Focused::Unknown,
+        }
+    }
+
+    /// Inserts a text with line breaks without ever pressing Enter for them.
+    /// That sends the message in most chats and runs the line in a terminal.
+    /// Pasted, a line break is only a character, except in some terminals.
+    fn insert_lines(&self, text: &str, way: &Way) -> Outcome {
+        let (keys, tool) = (Keys::chosen(way.insert), way.tool);
+        let types = way.insert == Insert::Type;
+        let focused = self.focused();
+        // Terminals don't paste with Ctrl+V, unless someone set them up to.
+        let harmless = !types && keys.is_none_or(|k| k == Keys::CtrlV);
+        if focused == Focused::Other || focused == Focused::Unknown && harmless {
+            let outcome = self.paste(text, keys.or(Some(Keys::CtrlV)), tool);
+            // Without a clipboard nothing has happened yet.
+            if outcome != Outcome::Failed || !types {
+                return outcome;
+            }
+        }
+        let line = on_one_line(text);
+        if line.is_empty() {
+            return Outcome::Inserted;
+        }
+        if types {
+            self.type_or_paste(&line, tool)
+        } else {
+            self.paste(&line, keys, tool)
+        }
+    }
+
+    fn type_or_paste(&self, text: &str, tool: TypingTool) -> Outcome {
+        match self.type_text(text, tool) {
+            Ok(Typed::Impossible) => self.paste(text, None, tool),
+            result => self.or_copy(result.map(drop), text),
+        }
     }
 
     fn reach(&self, board: Board, access: Access, stdin: Option<&[u8]>) -> Result<Output, String> {
@@ -507,7 +560,7 @@ impl Clipboard for Pasting<'_> {
 
     fn paste(&self) -> Result<(), String> {
         let keys = self.keys;
-        let keys = keys.unwrap_or_else(|| Keys::usual(self.desktop.terminal_is_focused()));
+        let keys = keys.unwrap_or_else(|| Keys::usual(self.desktop.focused() == Focused::Terminal));
         self.desktop.press(keys, self.tool)
     }
 
@@ -579,15 +632,15 @@ impl Inserter for Desktop {
                 tool,
             };
             let copy = |text: &str| pasting.copy(text);
-            let outcome = gnome.insert(&self.environment, text, way.insert, &copy);
+            let outcome = gnome.insert(&self.environment, text, way, &copy);
             self.gnome = gnome;
             return outcome;
         }
+        if needs_keys && way.guards_lines && text.contains('\n') {
+            return self.insert_lines(text, way);
+        }
         match way.insert {
-            Insert::Type => match self.type_text(text, tool) {
-                Ok(Typed::Impossible) => self.paste(text, None, tool),
-                result => self.or_copy(result.map(drop), text),
-            },
+            Insert::Type => self.type_or_paste(text, tool),
             Insert::Paste | Insert::CtrlV | Insert::CtrlShiftV | Insert::ShiftInsert => {
                 self.paste(text, keys, tool)
             }

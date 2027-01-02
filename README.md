@@ -26,8 +26,11 @@ layer-shell and virtual-keyboard support, such as Sway, should work too. So does
 - [Getting text into apps](#getting-text-into-apps)
 - [Choosing a model](#choosing-a-model)
 - [Names and jargon](#names-and-jargon)
+- [Cleaning up what you say](#cleaning-up-what-you-say)
+- [Audio files](#audio-files)
 - [Using a second computer](#using-a-second-computer)
 - [Using your phone](#using-your-phone)
+- [As a server in a container](#as-a-server-in-a-container)
 - [Updates](#updates)
 - [Coming from the old Yappr](#coming-from-the-old-yappr)
 - [Coming from Handy](#coming-from-handy)
@@ -41,7 +44,8 @@ layer-shell and virtual-keyboard support, such as Sway, should work too. So does
 You need a 64-bit x86 processor with SSE4.2, which is every one since about
 2009, and PipeWire. A graphics card with Vulkan makes it faster but isn't
 needed. Installing takes the same steps on every computer. There is no
-separate server version.
+separate server version. A home server can also run it
+[in a container](#as-a-server-in-a-container).
 
 Choose one of these. All files are in the
 [releases](https://github.com/johannSo/yappr/releases).
@@ -133,6 +137,9 @@ and which key. It then downloads a model that fits and lets you try it.
 Closing the window leaves Yappr running. "Quit Yappr" is in Settings, and so is
 "Start when I log in".
 
+The window is light or dark, like your system. Under "Theme" in Settings you can
+choose one of the two, or Cream, Rose, Ocean or Plum.
+
 ## The key
 
 Wayland doesn't let apps listen for keys, so Hyprland has to run a command.
@@ -170,6 +177,20 @@ seconds is ignored, and a recording ends by itself after 5 minutes.
 If your bar has a tray, Yappr's icon there turns into an ear while you speak and
 into a brain until the text is there. A click on it opens the window. GNOME has no
 tray of its own, so it needs an extension such as AppIndicator Support.
+
+**Live text.** With a model that can write along, the pill also shows what you
+have said so far. Words in grey may still change. It's only for looking at: when
+you let go, Yappr transcribes the whole recording as always, and only that text
+is inserted. The Models page says "live text" next to the models that can do it,
+and searching for "live text" finds them. For German and other languages, take
+Nemotron Streaming 3.5. If your computer is too slow for it, the words go away
+and the dictation carries on. It works on the computer that does its own
+transcribing, not with a second computer, on the phone or on GNOME, and you can
+turn it off in Settings.
+
+If something goes wrong on the way to the text, the recording is in your History
+with "Try again". If Yappr or the computer is shut down while you speak, it's
+there after the next start.
 
 "Pause music and videos" in Settings does that while you speak. Whatever was
 playing goes on as soon as the recording ends. It works with every player that
@@ -245,6 +266,34 @@ printf '%s\n' "$text" >> ~/notes.txt
 
 Make it executable with `chmod +x`, then write its path into Settings.
 
+## Plugins
+
+A plugin is a program or a script of your own that changes what you dictate
+before it's inserted. It gets the text on its standard input and prints the
+changed one:
+
+```bash
+#!/bin/sh
+tr '[:lower:]' '[:upper:]'
+```
+
+Put it into `~/.config/yappr/plugins`, make it executable with `chmod +x`, and
+switch it on in Settings → Plugins. With several on, you choose the order there.
+
+**A plugin can read everything you dictate and do whatever you can do on this
+computer.** Nobody checks it, so only switch on what you trust. New ones are
+always off.
+
+If one hangs, crashes or answers nonsense, your text goes on without it, and
+Yappr says which one it was. The History also has the text as you said it.
+
+They change what you dictate on this computer, and what you say into your phone
+for this computer. What `yappr transcribe` prints and what this computer
+transcribes for others stays as it is.
+
+[docs/plugins.md](docs/plugins.md) explains how to write one, and
+[examples/plugins](examples/plugins) has two to start with.
+
 ## Choosing a model
 
 Setup and the Models page recommend one for your languages and your computer.
@@ -270,6 +319,103 @@ On the Vocabulary page, add the words Yappr should get right.
   the list, "hyperland" comes out right. A paired phone gets them too.
 - **Replacements** change exactly what you enter, such as "k8" to "k8s". Use them
   for short words, and for whatever comes out wrong the same way every time.
+
+## Cleaning up what you say
+
+"Clean up what I say" in Settings takes out "um", repeated words and false starts,
+and fixes grammar and punctuation, in English and German. It's off until you turn
+it on, and needs a second model of 1.4 GB, which you download and delete right
+there.
+
+The model runs on your processor, on the computer you speak to. Nothing is sent
+anywhere. It takes a second or two per sentence on a laptop, at most half a minute
+for a long text, and about 1.6 GB of memory while you dictate. After ten minutes
+without a dictation the memory is free again.
+
+Yappr compares every sentence with what you said. If a number, a name, a "not" or
+too many words differ, or the model is stuck, too slow or out of memory, you get
+the sentence the way you said it. The History keeps both versions.
+
+What a phone types on this computer is cleaned up as well. Text that stays on the
+phone isn't, and neither is `yappr transcribe`. Texts under four words, other
+languages and very long sentences stay as they are.
+
+## Symbols and numbers
+
+Both are in Settings under "Text", work in English and German, and are off at
+first.
+
+**Spoken symbols.** Say the name and get the symbol, with the spaces around it
+that you would type:
+
+| You say | You get |
+|---|---|
+| new line, new paragraph, *neue Zeile, neuer Absatz* | a line break, or an empty line |
+| joni at sign example dot com, *joni At-Zeichen beispiel Punkt de* | joni@example.com, joni@beispiel.de |
+| first underscore name, *Unterstrich* | first_name |
+| yes slash no, backslash, hyphen, *Schrägstrich, Bindestrich* | yes/no, \\, - |
+| open bracket … close bracket, *Klammer auf … Klammer zu* | ( … ) |
+| open square bracket, open brace, open quote, *eckige Klammer auf …* | [ { " |
+| question mark, exclamation mark, semicolon | ? ! ; |
+| hashtag, ampersand, asterisk, plus sign, equals sign, percent sign | # & * + = % |
+
+"dot" and "minus" only count in addresses and file names, as in "readme dot md".
+Yappr leaves the words alone when they seem to be meant: "a new line of products"
+stays. If a model keeps hearing "add sign", add a replacement to "at sign" on the
+Vocabulary page. Replacements come first.
+
+**Line breaks never press Enter,** because that would send your message in a chat
+or run the line in a terminal. A text with a line break is pasted, even if you
+chose "Typing". In a terminal you get a space instead, and also where Yappr can't
+tell which app is in front, unless you choose "Pasting" or "Pasting with Ctrl+V".
+That is the case on KDE and X11.
+
+**Numbers.** Models write "3" or "three" as they like. Choose digits or words to
+have it the same every time. Words are only used up to one hundred. Times, years,
+versions, phone numbers and everything that isn't clear stay as they are: "one of
+them", "half past two", "fünf vor zwölf".
+
+The computer that writes the text decides. On a phone, that means text you send to
+a computer, where it always arrives on one line. `yappr transcribe` prints what the model heard.
+
+## How text comes out
+
+In Settings, "How text comes out" has a few choices, with a preview that changes
+along. Until you choose something, Yappr writes the text the way the model does.
+
+| | |
+|---|---|
+| Capital letters | As heard, one at the start, or only small letters |
+| Full stop at the end | As heard, always or never |
+| Space after the text | So the next dictation doesn't stick to it |
+| Leave out filler words | "I, um, think so" becomes "I think so" |
+
+The list of filler words is yours to change, and can have phrases such as "you
+know". Only whole words are left out. "Um" stays where it's German, as in "um acht
+Uhr". If you say nothing but "hm", it stays too.
+
+Addresses, paths and file names keep their capital letters. The computer that
+writes the text decides, also for what a phone types there. `yappr transcribe`
+prints what the model heard.
+
+## Audio files
+
+Drop a file onto the window, such as a voice message from WhatsApp, or click
+"Transcribe a file" on the Dictation page. When it's done, "Copy" takes the text.
+You can cancel, and dictate meanwhile: that always goes first.
+
+WAV, MP3, M4A, AAC, FLAC and OGG work, the last with Opus or Vorbis inside, and
+so does the sound of an MP4 video. A file can be two hours long at most. If another
+computer does the work for this one, it does this too.
+
+The text isn't typed anywhere and doesn't go into your History, because it's
+usually what someone else said. It's gone when you close it. The file is only read.
+
+In a terminal, and without a limit to the length:
+
+```bash
+yappr transcribe message.ogg
+```
 
 ## Using a second computer
 
@@ -300,9 +446,14 @@ On the laptop, with the code from the desktop:
 yappr pair yappr:…
 ```
 
-If the desktop is off, the laptop can do the work itself. "Switch to this laptop
-when desktop is off" turns that on, and it needs a model of its own. Without
-one, the recording stays in your History with "Try again".
+**If one is off, the next one does it.** "Transcribe on" on the Computers page
+lists who does the work, the first choice first. Move them with the arrows, for
+example the desktop, then a mini PC, then this laptop. Each needs a model of its
+own. If one is off, has no model, has too much to do or fails, the next one gets
+the whole recording, and the pill says which one it is. The first choice is used
+again as soon as it's back. "Don't use it" in the menu next to the arrows leaves
+one out. If none of them can, the recording stays in your History with "Try
+again".
 
 **Sharing without logging in.** Yappr's service normally runs while you're
 logged in. To let it start with the computer:
@@ -355,9 +506,10 @@ instead. The cross above the button throws a recording away.
 **With several computers**, such as one at your desk and one at the TV, pair each
 of them: in the app's Settings, under "Your computers", tap "Add a computer". All
 of them are then at the top of the Dictation page, and the text goes to the one
-you choose there. That one also turns your speech into text. While it's off or
-has no model, another one does that instead. It never types for it: text for a
-computer that's off is copied on the phone.
+you choose there. Which of them turns your speech into text is another question:
+"Transcribe on" in the app's Settings lists them, and if the first one can't, the
+next one does it. That one never types for it: text for a computer that's off is
+copied on the phone.
 
 **In other apps on the phone** there are two ways, and the app helps you turn
 them on:
@@ -370,6 +522,31 @@ them on:
 
 Each has a switch in the app's Settings to turn it off. The keyboard also turns
 back on there. For the bubble, Android asks you to allow it again.
+
+**With your own keyboard.** You can keep the one you have and speak with Yappr
+through its microphone button. Tap the check mark when you're done. The text is in
+the field, and your keyboard is back. In the app, Settings, "Your own keyboard"
+says what your keyboard needs and what is missing:
+
+| Keyboard | How |
+| --- | --- |
+| HeliBoard, FlorisBoard, AnySoftKeyboard, Unexpected Keyboard, Fossify Keyboard, Thumb-Key, Fcitx 5 | Turn on Yappr Voice in Android's list of keyboards, and turn off Google Voice Typing if it's there |
+| SwiftKey | Turn on "Answer other apps" in Yappr. In SwiftKey, turn off "Multi-modal voice typing" under "Rich input". Turn off Google Voice Typing in Android's list of keyboards |
+| Gboard, Samsung Keyboard | Not possible. They only allow their own voice input. Use the bubble |
+
+"Answer other apps" also works for other apps with a microphone button that ask
+Android for speech. Yappr always shows that it listens and for which app. An app
+that may not use the microphone itself can't start it: you tap once more. It gets
+what you just said, never your History. In a field for a password, Yappr Voice
+doesn't listen. SwiftKey doesn't tell which kind of field it is, so don't speak a
+password there.
+
+**A note from any app** goes into the phone's History and is never typed
+anywhere. In the app's Settings, open "A tile for notes" and add the tile to
+Quick Settings. Swipe down from the top in any app, tap the tile, speak, and tap it
+again. A notification shows that Yappr listens and can also stop the note or throw
+it away. Hold the tile to see your notes. While the phone is locked, it has to be
+unlocked before the tile listens, but not to stop.
 
 **The keyboard** knows English and German, also mixed. It suggests words and emoji,
 corrects slips when you press space, and writes words you glide over the letters.
@@ -403,9 +580,106 @@ that off, or let it forget everything.
 or by holding a word you just typed. Only these are shared. Your computers spell
 them right when you speak, and the phone knows those of your computers.
 
+**A voice message**, such as one from WhatsApp: share it and choose Yappr. The app
+shows its text, with a button to copy it. Nothing is typed anywhere. This works
+with every recording that Android can play, up to 30 minutes long.
+
 If no computer is on, the recording stays in the phone's History with "Try
 again". Away from home it works through a VPN. The app doesn't update itself:
 install the new APK over the old one.
+
+## As a server in a container
+
+For a home server or another computer without a screen. Yappr then only turns
+speech into text for your other computers and phones. You need Docker or Podman
+and a 64-bit x86 processor. With Podman, write `podman` instead of `docker`.
+
+Start it with the name and the address this computer has in your home network:
+
+```bash
+docker run -d --name yappr --restart unless-stopped \
+  --hostname "$(uname -n)" -e YAPPR_ADDRESS=192.168.1.20 \
+  -p 7411:7411 -v yappr:/data \
+  --read-only --cap-drop ALL --security-opt no-new-privileges \
+  ghcr.io/vectrumcc/yappr
+```
+
+Download a [model](#choosing-a-model). The first one is used from then on:
+
+```bash
+docker exec yappr yappr models list --all
+```
+
+```bash
+docker exec -t yappr yappr models install parakeet-tdt-0.6b-v3
+```
+
+Then get a code for each computer or phone. `--qr` also shows it as a picture
+that the phone can scan:
+
+```bash
+docker exec yappr yappr pair --qr
+```
+
+Everything after that is the same as with [a second
+computer](#using-a-second-computer) and [the phone](#using-your-phone). A paired
+computer can also add and choose the server's models on its Models page.
+
+**With a compose file.** Get
+[compose.yaml](packaging/container/compose.yaml), write the address into a file
+called `.env` next to it, and start it:
+
+```bash
+echo YAPPR_ADDRESS=192.168.1.20 > .env
+```
+
+```bash
+docker compose up -d
+```
+
+The other computers then call it `home-server`. `YAPPR_NAME` in the same file
+changes that.
+
+**The address** goes into the code, because Yappr can't see from inside the
+container how others reach it. Let your router always give this computer the same
+one. Several are possible, with commas between them, such as one for your VPN. If
+port 7411 is taken, use another one outside and say so:
+`-p 8000:7411 -e YAPPR_ADDRESS=192.168.1.20:8000`. With `--network host` instead of
+`-p`, Yappr finds its addresses by itself, and `YAPPR_ADDRESS` isn't needed.
+
+**Only for your home network or a VPN.** TCP port 7411 has to be open there. The
+connection is encrypted and only paired devices get in, but don't forward the port on
+your router and don't open it to the internet. Docker opens it even if `ufw` says no.
+On a server that is also reachable from the internet, publish it only at home, with
+`-p 192.168.1.20:7411:7411`.
+
+**Graphics card.** It works without one, and large models are faster with one. For a
+card from AMD or Intel, add this:
+
+```bash
+--device /dev/dri --group-add "$(getent group render | cut -d: -f3)"
+```
+
+Podman without root needs `--group-add keep-groups` instead. NVIDIA needs its driver
+and the [NVIDIA Container
+Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
+on the computer, and `--gpus all -e NVIDIA_DRIVER_CAPABILITIES=graphics`.
+
+**Updating.** Yappr doesn't update itself in a container. Get the new image, remove
+the container and start it again as above. Settings, paired devices and models are in
+the volume `yappr`, so nobody has to pair again. Keep it to yourself: whoever has
+it can pretend to be this computer.
+
+```bash
+docker pull ghcr.io/vectrumcc/yappr && docker stop yappr && docker rm yappr
+```
+
+With the compose file, `docker compose pull && docker compose up -d` does all of
+that.
+
+**When something is wrong,** `docker logs yappr` says what. It never contains what
+someone said, or a code. `docker ps` shows whether the server is healthy, which
+means that others can connect, and `docker exec yappr yappr status` says more.
 
 ## Updates
 
@@ -427,7 +701,8 @@ Only updates signed with this project's key are installed.
    are running.
 2. Install this one and start it.
 
-Your microphone, recording limit, way of inserting and vocabulary move over.
+Your microphone, recording limit, way of inserting, light or dark theme and
+vocabulary move over.
 The old settings file stays as it is, with a copy beside it that ends in
 `.before-1.0`. The new service replaces the old autostart entry. The keys you had
 for `yappr --toggle` and `yappr --cancel` keep working.
@@ -435,8 +710,9 @@ for `yappr --toggle` and `yappr --cancel` keep working.
 Your old model files stay in `~/.local/share/yappr/models`. The new Yappr can't
 use them, so you can delete those folders to save space.
 
-The AI clean-up, pausing from the tray icon, themes, per-app styles, the OpenClaw
-connection and inserting through `libei` are gone.
+The AI clean-up is a [switch](#cleaning-up-what-you-say) now, with another model.
+Pausing from the tray icon, the Catppuccin and Tokyo Night themes, per-app styles,
+the OpenClaw connection and inserting through `libei` are gone.
 [docs/decisions.md](docs/decisions.md) has the full list.
 
 ## Coming from Handy
@@ -466,7 +742,8 @@ yappr stop               stop and insert the text
 yappr toggle             start or stop
 yappr cancel             throw the recording away
 yappr status             what Yappr is doing
-yappr transcribe FILE    print what is said in a WAV file
+  --shared               whether others can use this computer right now
+yappr transcribe FILE    print what is said in an audio file
   --model ID             with this model
 yappr models             the installed models
   list [--all]           the installed models, or every one there is
@@ -474,7 +751,9 @@ yappr models             the installed models
   remove ID              delete one
   use ID                 transcribe with this one
 yappr serve              let your other computers use this one
+  --foreground           and do nothing else, until it is stopped
 yappr pair               print a code for another computer
+  --qr                   and as a picture, for a phone
 yappr pair CODE          use the computer this code comes from; with - instead
                          of the code, it is read from the input
 yappr clients            the computers that may use this one
@@ -502,7 +781,7 @@ port = 7411                        # for other computers
 | | |
 |---|---|
 | History, recordings, models, pairings | `~/.local/share/yappr` |
-| Settings | `~/.config/yappr` |
+| Settings, plugins | `~/.config/yappr` |
 | Log, when started by the service | `journalctl --user -u yappr` |
 
 ## Troubleshooting
@@ -520,6 +799,10 @@ terminal. On GNOME, see [there](#gnome).
 
 **Characters go missing in one app.** Choose "Pasting" instead of "Typing" in
 Settings, or another tool.
+
+**It says that a plugin failed.** Your text is there, but without what the plugin
+does. Settings → Plugins says what went wrong, and
+[docs/plugins.md](docs/plugins.md) how to try it in a terminal.
 
 **It hears nothing.** Choose another microphone in Settings. The dots there move
 when it hears you.
@@ -575,6 +858,12 @@ To leave out Vulkan and everything it needs:
 
 ```bash
 cargo build --release --workspace --no-default-features
+```
+
+The container image, with nothing but Docker or Podman installed:
+
+```bash
+docker build -f packaging/container/Dockerfile -t yappr .
 ```
 
 The phone app is a project of its own, see [mobile/README.md](mobile/README.md).

@@ -1,20 +1,28 @@
 //! The process in the background. One thread owns every decision; slow work
 //! happens on others, which report back through the same queue.
 
+mod clean_up;
+mod files;
 mod gnome;
 mod handy;
+mod order;
+mod plugins;
 mod updates;
 
 use crate::{
+    audio_file::{Contents, Unusable},
     catalog::{LanguagePlan, catalog},
+    clean_up as model_for_clean_up,
     clock::ago,
-    dictation::{Action, Id, Input, Machine as Dictation},
+    dictation::{Action, Id, Input, Machine as Dictation, SHORTEST},
     download::{self, DownloadError, Stop, Store},
     engine::{CancelToken, LocalEngine, Processor},
     handy::{Found, Outcome as FromHandy, Places},
-    history::History,
+    history::{self, History},
     insert::{Environment, Inserter, Outcome, Way},
     ipc::{self, Command},
+    keeper::{self, News, Order, Said},
+    live::Words,
     machine,
     media::{Media, Players},
     net::{
@@ -23,23 +31,32 @@ use crate::{
         protocol::{
             About, Download, DownloadProblem, Inserted, Manage, Status, Typing, UpdateProblem,
         },
+        reach::Reach,
         server::{Host, InsertAnswer, Server},
     },
+    order::{Round, Who},
     paths::Paths,
+    plugins::for_the_cursor,
     recorder::{Levels, Microphone},
     recording::Recording,
     service,
     settings::{self, Origin, Refused, Settings},
     tray::Tray,
     update::Updater,
-    view::{self, Keys, Notice, View, explain},
+    view::{self, Keys, Notice, View},
     vocab,
-    worker::{Answer, Engine, Job, Problem, Request, Speeds, Transcriber, Worker},
+    worker::{Answer, Engines, Follow, Job, Problem, Request, Speeds, Transcriber, Worker},
 };
+use clean_up::For;
+pub use clean_up::{Get, Shown as CleanUp};
+
 use anyhow::{Context, Result};
+use order::Again;
 use semver::Version;
 use std::{
     collections::{HashMap, HashSet},
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::PathBuf,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak,
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
@@ -57,12 +74,16 @@ pub struct Parts {
     pub inserter: Box<dyn Inserter>,
     pub players: Box<dyn Players>,
     /// `None` is the real speech engine.
-    pub engine: Option<Box<dyn Engine>>,
+    pub engine: Option<Engines>,
+    /// Cleans up texts, if the user wants that.
+    pub clean_up: Box<dyn model_for_clean_up::Model>,
     pub model_host: String,
     /// `None` if something else takes care of new versions.
     pub updater: Option<Updater>,
     /// Where to look for Handy.
     pub handy: Places,
+    /// Where other devices find this computer.
+    pub reach: Reach,
 }
 
 type Change = Box<dyn FnOnce(&mut Settings) + Send>;
@@ -116,6 +137,12 @@ pub enum Do {
     RetryAndInsert {
         entry: i64,
     },
+    /// Transcribes an audio file for the window, unless one is on its way.
+    OpenFile(PathBuf),
+    /// Goes on with it after a problem.
+    TryFileAgain,
+    /// Stops it, or forgets its text.
+    CloseFile,
     /// Listens without recording, for the moving dots.
     Listen(bool),
     /// Keeps the text in the window instead of typing it.
@@ -130,6 +157,8 @@ pub enum Do {
     AllowTyping,
     /// The user may have changed something in GNOME.
     LookAtGnome,
+    /// Something may have changed in the plugins folder.
+    LookAtPlugins,
     /// The window system can't show the pill.
     NoPill,
     /// The music goes on, even in the middle of a recording.
@@ -137,6 +166,8 @@ pub enum Do {
     /// Updates everything that still needs it.
     Update,
     UpdateLater,
+    /// Everything about the clean-up model.
+    CleanUp(Get),
     /// Takes over Handy's models, and its settings if asked to.
     TakeOver {
         settings: bool,
@@ -155,18 +186,31 @@ enum Event {
     Command(Command, ipc::Answer),
     MicrophoneLost(Id),
     Captured(Id),
+    Kept(News),
     Answered {
         id: Id,
-        local: bool,
+        /// Tells which of those who were asked says it.
+        token: CancelToken,
         answer: Answer,
     },
+    /// What someone who is still speaking has said so far.
+    Live(Id, Option<Words>),
     Inserted {
         id: Id,
         outcome: Outcome,
     },
     Retried {
         entry: i64,
-        local: bool,
+        token: CancelToken,
+        answer: Answer,
+    },
+    FileRead {
+        id: u64,
+        result: Result<Contents, Unusable>,
+    },
+    FileAnswered {
+        id: u64,
+        token: CancelToken,
         answer: Answer,
     },
     Progress {
@@ -192,12 +236,14 @@ enum Event {
     Paired(Result<Paired, PairError>, PairAnswer),
     Autostart(bool),
     OldApp(bool),
+    CleanUp(clean_up::News),
     Gnome(crate::gnome::News),
     HandyFound(Option<Found>),
     /// In percent.
     MovingIn(u32),
     /// `None` if it was stopped.
     MovedIn(Option<Box<FromHandy>>),
+    Plugins(plugins::News),
 }
 
 type Watcher = Box<dyn Fn() + Send + Sync>;
@@ -237,7 +283,11 @@ impl App {
             }
             Origin::Loaded | Origin::New => {}
         }
-        let history = Arc::new(Mutex::new(History::open(&parts.paths)?));
+        let history = History::open_or_away(&parts.paths)?;
+        if !history.is_away() {
+            keeper::pick_up(&history, &parts.paths, &[]);
+        }
+        let history = Arc::new(Mutex::new(history));
         let identity_dir = parts.paths.identity();
         let identity = Arc::new(Identity::load_or_create(&identity_dir)?);
         let clients = Arc::new(Clients::load(&identity_dir)?);
@@ -275,19 +325,40 @@ impl App {
         let real = parts.engine.is_none();
         let engine = parts.engine.unwrap_or_else(|| {
             let cache = parts.paths.data.join("vad");
-            Box::new(LocalEngine::new(store.clone(), cache, speeds.clone()))
+            let (store, speeds) = (store.clone(), speeds.clone());
+            Box::new(move |stuck| {
+                let engine = LocalEngine::new(store.clone(), cache.clone(), speeds.clone());
+                Box::new(if stuck > 0 {
+                    engine.without_gpu()
+                } else {
+                    engine
+                })
+            })
         });
         let unload = unload_after(&settings);
         let worker = Worker::start(engine, settings.model.clone(), unload);
+        let clean_up =
+            clean_up::CleanUp::start(parts.clean_up, store.dir(), &parts.model_host, unload)?;
 
         let levels = Levels::default();
-        let microphone = microphone_thread(parts.microphone, levels.clone(), events.clone());
+        let tell = events.clone();
+        let keeper = keeper::start(history.clone(), &parts.paths, move |news| {
+            let _ = tell.send(Event::Kept(news));
+        });
+        let microphone = microphone_thread(
+            parts.microphone,
+            levels.clone(),
+            events.clone(),
+            keeper.clone(),
+        );
         let inserter = insert_thread(parts.inserter, events.clone());
         let media = Media::start(parts.players);
         let tell = events.clone();
         let tray = Tray::start(move || {
             let _ = tell.send(Event::Do(Do::Show));
         });
+
+        let plugins = plugins::Plugins::start(&parts.paths);
 
         let view = View {
             about: parts.about,
@@ -301,14 +372,18 @@ impl App {
             sharing_problem: None,
             history: 0,
             retrying: HashSet::new(),
+            file: None,
             keys: Keys::default(),
             show: 0,
             tried: None,
+            live: None,
             autostart: false,
             old_app: false,
             gnome: None,
+            clean_up: Default::default(),
             updates: Default::default(),
             handy: Default::default(),
+            plugins: plugins.shown(),
             quitting: false,
             restarting: false,
             settings,
@@ -330,12 +405,18 @@ impl App {
             dictation: Dictation::new(),
             jobs: HashMap::new(),
             again: None,
+            agains: HashMap::new(),
+            opened: None,
+            files: 0,
+            keeper,
+            saving: 0,
             microphone,
             inserter,
             media,
             tray,
             hushed: None,
             worker,
+            clean_up,
             speeds,
             store,
             agent: download::agent(),
@@ -351,10 +432,14 @@ impl App {
             history,
             updating,
             handy: parts.handy,
+            reach: parts.reach,
             moving_in: None,
+            plugins,
             listening: false,
             trying: false,
             notice_until: None,
+            live: None,
+            pill: true,
             gnome: None,
             real,
             last_use: Instant::now(),
@@ -436,6 +521,7 @@ fn microphone_thread(
     mut microphone: Box<dyn Microphone>,
     levels: Levels,
     events: Sender<Event>,
+    keeper: Sender<Order>,
 ) -> Sender<Hear> {
     let (tx, rx) = channel();
     let run = move || {
@@ -448,16 +534,17 @@ fn microphone_thread(
                 } => {
                     levels.clear();
                     let (meter, lost) = (levels.clone(), events.clone());
-                    let result = microphone.start(
-                        device.as_deref(),
-                        Box::new(move |pcm| {
-                            meter.push(pcm);
-                            recording.push(pcm);
-                        }),
-                        Box::new(move || {
-                            let _ = lost.send(Event::MicrophoneLost(id));
-                        }),
-                    );
+                    let keeper = keeper.clone();
+                    let hear = Box::new(move |pcm: &[f32]| {
+                        meter.push(pcm);
+                        recording.push(pcm);
+                        let pcm = pcm.to_vec();
+                        let _ = keeper.send(Order::Heard { id, pcm });
+                    });
+                    let lost = Box::new(move || {
+                        let _ = lost.send(Event::MicrophoneLost(id));
+                    });
+                    let result = guarded(|| microphone.start(device.as_deref(), hear, lost));
                     if let Err(e) = result {
                         log::warn!("the microphone can't be opened: {e:#}");
                         let _ = events.send(Event::MicrophoneLost(id));
@@ -467,12 +554,20 @@ fn microphone_thread(
                     levels.clear();
                     let meter = levels.clone();
                     let hear = Box::new(move |pcm: &[f32]| meter.push(pcm));
-                    if let Err(e) = microphone.start(device.as_deref(), hear, Box::new(|| {})) {
+                    let lost = Box::new(|| {});
+                    let result = guarded(|| microphone.start(device.as_deref(), hear, lost));
+                    if let Err(e) = result {
                         log::warn!("the microphone can't be opened: {e:#}");
                     }
                 }
                 Hear::Stop { id } => {
-                    microphone.stop();
+                    let stopped = guarded(|| {
+                        microphone.stop();
+                        Ok(())
+                    });
+                    if let Err(e) = stopped {
+                        log::warn!("the microphone can't be closed: {e:#}");
+                    }
                     if let Some(id) = id {
                         let _ = events.send(Event::Captured(id));
                     }
@@ -500,18 +595,30 @@ enum Put {
     Desktop(Environment),
 }
 
+/// A crash is only an error. Otherwise it would end the thread that others
+/// wait for.
+fn guarded<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| Err(anyhow::anyhow!("it crashed")))
+}
+
 fn insert_thread(mut inserter: Box<dyn Inserter>, events: Sender<Event>) -> Sender<Put> {
     let (tx, rx) = channel();
+    let insert = move |inserter: &mut dyn Inserter, text: &str, way: &Way| {
+        guarded(|| Ok(inserter.insert(text, way))).unwrap_or_else(|e| {
+            log::error!("the text can't be inserted: {e:#}");
+            Outcome::Failed
+        })
+    };
     spawn("insert", move || {
         for order in rx {
             match order {
                 Put::Text { id, text, way } => {
-                    let outcome = inserter.insert(&text, &way);
+                    let outcome = insert(&mut *inserter, &text, &way);
                     let _ = events.send(Event::Inserted { id, outcome });
                 }
                 Put::FromPhone { text, way, answer } => {
                     let outcome = if inserter.is_locked() == Some(false) {
-                        match inserter.insert(&text, &way) {
+                        match insert(&mut *inserter, &text, &way) {
                             Outcome::Inserted => Inserted::Typed,
                             Outcome::OnClipboard | Outcome::Copied => Inserted::Copied,
                             Outcome::Failed => Inserted::Failed,
@@ -539,14 +646,45 @@ fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
 /// One dictation while it's on its way.
 struct Current {
     recording: Arc<Recording>,
-    cancel: CancelToken,
+    /// Who transcribes it.
+    round: Round,
+    /// Since when only the text is missing.
+    waiting_since: Option<Instant>,
     started: i64,
     limit: Option<Instant>,
-    /// Transcribed on this computer.
-    local: bool,
-    problem: Option<String>,
+    since: Instant,
+    /// How long it lasted, while the microphone is closing.
+    lasted: Option<Duration>,
+    /// How it ended, if that is certain before the recording is complete.
+    early: Option<Input>,
     /// The entry this came from, when trying again.
     entry: Option<i64>,
+    /// What was said, once that is known. Nobody has to transcribe it again,
+    /// though it may still be cleaned up and go through plugins.
+    heard: Option<String>,
+    /// The text without plugins, from when they get it until it's saved.
+    before: Option<String>,
+    /// What the text would be without clean-up and plugins, if it's another one.
+    original: Option<String>,
+    /// The history has the text, or is about to.
+    kept: bool,
+    /// Ends live text.
+    spoken: CancelToken,
+}
+
+impl Current {
+    fn said(&self) -> Said {
+        Said {
+            created: self.started,
+            pcm: self.recording.pcm(),
+            entry: self.entry,
+        }
+    }
+
+    /// When to stop waiting for the microphone.
+    fn closed_by(&self) -> Option<Instant> {
+        Some(self.since + self.lasted? + CLOSING)
+    }
 }
 
 /// Lets clients use this computer.
@@ -589,6 +727,14 @@ struct Hub {
     jobs: HashMap<Id, Current>,
     /// The entry the next `Input::Again` is about.
     again: Option<i64>,
+    /// Entries of the history that are being transcribed again.
+    agains: HashMap<i64, Again>,
+    opened: Option<files::Opened>,
+    /// Counts them.
+    files: u64,
+    keeper: Sender<Order>,
+    /// How many dictations are being written to the history.
+    saving: usize,
     microphone: Sender<Hear>,
     inserter: Sender<Put>,
     media: Media,
@@ -596,6 +742,7 @@ struct Hub {
     /// The recording that music and videos are paused for.
     hushed: Option<Id>,
     worker: Worker,
+    clean_up: clean_up::CleanUp,
     speeds: Speeds,
     store: Store,
     agent: ureq::Agent,
@@ -613,11 +760,17 @@ struct Hub {
     history: Arc<Mutex<History>>,
     updating: updates::Updating,
     handy: Places,
+    reach: Reach,
     /// Stops taking over from Handy, while that runs.
     moving_in: Option<Stop>,
+    plugins: plugins::Plugins,
     listening: bool,
     trying: bool,
     notice_until: Option<Instant>,
+    /// Whose words are being shown.
+    live: Option<Id>,
+    /// Whether this desktop can show the overlay, as far as is known.
+    pill: bool,
     gnome: Option<gnome::Gnome>,
     /// Whether the real speech engine is in use.
     real: bool,
@@ -630,6 +783,11 @@ struct Hub {
 const NOTICE: Duration = Duration::from_secs(4);
 /// Long enough to reach for the mouse.
 const NOTICE_WITH_BUTTON: Duration = Duration::from_secs(8);
+/// Opening and closing a microphone gives up earlier than this by itself.
+const CLOSING: Duration = Duration::from_secs(25);
+/// Whoever holds the key this long said something. Some microphones need a
+/// second to wake up.
+const NOT_A_TAP: Duration = Duration::from_millis(1500);
 
 impl Hub {
     fn begin(&mut self) {
@@ -637,6 +795,7 @@ impl Hub {
             self.connect(server);
         }
         self.list_models();
+        self.find_clean_up_model();
         self.list_clients();
         if self.view.settings.computers.share {
             self.share(true);
@@ -680,6 +839,7 @@ impl Hub {
                 Err(RecvTimeoutError::Disconnected) => break,
             }
             self.deadlines();
+            self.go_on_with_file();
             self.publish();
         }
         self.worker.quit();
@@ -691,8 +851,11 @@ impl Hub {
     fn next_deadline(&self) -> Option<Instant> {
         self.jobs
             .values()
-            .filter_map(|j| j.limit)
+            .flat_map(|j| [j.limit, j.closed_by()])
+            .flatten()
             .chain(self.notice_until)
+            .chain(self.next_late())
+            .chain(self.clean_up.next_deadline())
             .chain(self.updating.next_look())
             .min()
     }
@@ -714,13 +877,36 @@ impl Hub {
             }
             self.input(Input::LimitReached(id));
         }
+        let stuck: Vec<Id> = self
+            .jobs
+            .iter()
+            .filter(|(_, j)| j.closed_by().is_some_and(|t| t <= now))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in stuck {
+            log::error!("the microphone doesn't close; going on with what it heard");
+            self.captured(id);
+        }
+        self.look_at_late();
+        self.look_at_clean_up();
         self.look_at_updates();
+    }
+
+    /// A dictation isn't over before it's written down.
+    fn phase(&self) -> view::Phase {
+        match self.dictation.phase() {
+            view::Phase::Idle if self.saving > 0 => view::Phase::Inserting,
+            phase => phase,
+        }
     }
 
     /// Shows the world what changed.
     fn publish(&mut self) {
-        self.view.phase = self.dictation.phase();
+        self.view.phase = self.phase();
         self.tray.show(self.view.phase);
+        if self.live.is_some_and(|id| !self.jobs.contains_key(&id)) {
+            self.show_live(None);
+        }
         {
             let mut shown = self
                 .outside
@@ -763,23 +949,22 @@ impl Hub {
             Event::Do(what) => self.act(what),
             Event::Command(command, answer) => self.command(command, answer),
             Event::MicrophoneLost(id) => self.input(Input::MicrophoneFailed(id)),
-            Event::Captured(id) => {
-                let length = self
-                    .jobs
-                    .get(&id)
-                    .map_or(Duration::ZERO, |j| j.recording.length());
-                // Not a moment earlier, or the music would be recorded.
-                self.let_play(id);
-                self.input(Input::Captured { id, length });
-                self.listen_again();
+            Event::Captured(id) => self.captured(id),
+            Event::Kept(news) => self.kept(news),
+            Event::Answered { id, token, answer } => self.answered(id, &token, answer),
+            Event::Live(id, words) => {
+                if self.live == Some(id) {
+                    self.view.live = words;
+                }
             }
-            Event::Answered { id, local, answer } => self.answered(id, local, answer),
             Event::Inserted { id, outcome } => self.inserted(id, outcome),
             Event::Retried {
                 entry,
-                local,
+                token,
                 answer,
-            } => self.retried(entry, local, answer),
+            } => self.retried(entry, &token, answer),
+            Event::FileRead { id, result } => self.file_read(id, result),
+            Event::FileAnswered { id, token, answer } => self.file_answered(id, &token, answer),
             Event::Progress { model, have } => self.progress(&model, have),
             Event::Downloaded { model, result } => self.downloaded(&model, result),
             Event::Machine(machine) => self.view.machine = Some(machine),
@@ -793,7 +978,7 @@ impl Hub {
             Event::Got(version, result) => self.got(&version, result),
             Event::RemotesChanged => self.list_remotes(),
             Event::ClientsChanged => self.list_clients(),
-            Event::InsertHere(text, answer) => self.insert_here(&text, answer),
+            Event::InsertHere(text, answer) => self.insert_here(text, answer),
             Event::InsertedHere => self.last_use = Instant::now(),
             Event::Managed(what) => self.managed(what),
             Event::Paired(result, answer) => self.paired(result, answer),
@@ -804,10 +989,12 @@ impl Hub {
                 }
                 self.view.old_app = running;
             }
+            Event::CleanUp(news) => self.clean_up_news(news),
             Event::Gnome(news) => self.gnome_said(news),
             Event::HandyFound(found) => self.view.handy.found = found,
             Event::MovingIn(percent) => self.moving_in(percent),
             Event::MovedIn(outcome) => self.moved_in(outcome),
+            Event::Plugins(news) => self.plugins_said(news),
         }
     }
 
@@ -846,6 +1033,9 @@ impl Hub {
                 self.again = Some(entry);
                 self.input(Input::Again);
             }
+            Do::OpenFile(path) => self.open_file(path),
+            Do::TryFileAgain => self.try_file_again(),
+            Do::CloseFile => self.close_file(),
             Do::Listen(on) => {
                 if self.listening != on {
                     self.listening = on;
@@ -882,12 +1072,17 @@ impl Hub {
             Do::SetUpKey => self.set_up_key(),
             Do::AllowTyping => self.allow_typing(),
             Do::LookAtGnome => self.look_at_gnome(),
-            Do::NoPill => self.no_pill(),
+            Do::LookAtPlugins => self.look_at_plugins(),
+            Do::NoPill => {
+                self.pill = false;
+                self.no_pill();
+            }
             Do::LetPlay => self.let_play_now(),
             Do::Update => {
                 let _ = self.update_everything();
             }
             Do::UpdateLater => self.updating.later(),
+            Do::CleanUp(what) => self.get_clean_up(what),
             Do::TakeOver { settings } => self.take_over(settings),
             Do::StopTakingOver => self.stop_taking_over(),
             Do::Ready => self.updating.ready(),
@@ -899,9 +1094,16 @@ impl Hub {
 
     fn quit(&mut self) {
         let _ = self.microphone.send(Hear::Stop { id: None });
-        self.jobs.values().for_each(|j| j.cancel.cancel());
+        self.keep_waiting_texts();
+        self.jobs.values().for_each(|j| {
+            j.round.token().cancel();
+            j.spoken.cancel();
+        });
+        self.agains.values().for_each(Again::cancel);
+        self.opened = None;
         self.stops.values().for_each(Stop::stop);
         self.stop_taking_over();
+        self.stop_plugins();
         // Nothing can be done about it once the program is gone.
         self.media.finish();
         self.view.quitting = true;
@@ -915,6 +1117,7 @@ impl Hub {
             return;
         }
         self.save();
+        self.plugins_changed(&after);
         if before.dictation.microphone != after.dictation.microphone {
             self.listen_again();
         }
@@ -934,6 +1137,7 @@ impl Hub {
         if before.listen_for() != after.listen_for() {
             self.get_detector();
         }
+        self.clean_up_changed(&before, &after);
     }
 
     fn save(&self) {
@@ -971,6 +1175,8 @@ impl Hub {
                 self.last_use = Instant::now();
                 let recording = Recording::new();
                 let limit = Duration::from_secs(self.view.settings.dictation.max_seconds.into());
+                let created = now();
+                let _ = self.keeper.send(Order::Begin { id, created });
                 self.hand_over(id, recording.clone(), Some(Instant::now() + limit), None);
                 let device = self.view.settings.dictation.microphone.clone();
                 let _ = self.microphone.send(Hear::Record {
@@ -986,6 +1192,9 @@ impl Hub {
             Action::FinishRecording(id) => {
                 if let Some(job) = self.jobs.get_mut(&id) {
                     job.limit = None;
+                    job.lasted = Some(job.since.elapsed());
+                    // The engine is needed for the whole of it now.
+                    job.spoken.cancel();
                 }
                 let _ = self.microphone.send(Hear::Stop { id: Some(id) });
             }
@@ -997,18 +1206,30 @@ impl Hub {
             }
             Action::Transcribe(id) => {
                 if let Some(entry) = self.again.take() {
-                    let recording = lock(&self.history).recording(entry);
-                    match recording {
+                    match self.recording(entry) {
                         Ok(pcm) => self.hand_over(id, Recording::complete(pcm), None, Some(entry)),
                         Err(e) => {
                             log::warn!("{e:#}");
+                            let reason = "The recording is gone".to_owned();
+                            self.note(Notice::Failed { entry: 0, reason }, Some(NOTICE));
                             return Some(Input::Transcribed { id, text: None });
                         }
                     }
                 }
-                if let Some(job) = self.jobs.get(&id) {
+                let early = self.jobs.get_mut(&id).and_then(|job| {
                     job.recording.finish();
-                }
+                    job.waiting_since = Some(Instant::now());
+                    job.early.take()
+                });
+                return match early {
+                    Some(Input::TranscriptionFailed(_)) if self.look_once_more(id) => None,
+                    early => {
+                        if let Some(job) = self.jobs.get_mut(&id).filter(|_| early.is_some()) {
+                            job.waiting_since = None;
+                        }
+                        early
+                    }
+                };
             }
             Action::CancelTranscription(id) | Action::Drop(id) => self.drop_job(id),
             Action::Insert { id, text } => return self.insert(id, text),
@@ -1033,18 +1254,15 @@ impl Hub {
 
     fn drop_job(&mut self, id: Id) {
         if let Some(job) = self.jobs.remove(&id) {
-            job.cancel.cancel();
+            job.round.token().cancel();
+            job.spoken.cancel();
             // Lets go of whoever still waits for the end.
             job.recording.finish();
+            let _ = self.keeper.send(Order::Forget(id));
         }
-        if self.view.notice == Some(Notice::UsingThis) {
+        if matches!(self.view.notice, Some(Notice::Using(_))) {
             self.dismiss();
         }
-    }
-
-    /// Whether this computer should do it, although another one was chosen.
-    fn can_step_in(&self) -> bool {
-        self.view.settings.computers.step_in && self.view.works_alone()
     }
 
     /// Gives a recording to whoever transcribes, from its first moment.
@@ -1055,149 +1273,227 @@ impl Hub {
         limit: Option<Instant>,
         entry: Option<i64>,
     ) {
-        let stepping_in = self.view.is_stepping_in();
-        let local = stepping_in || self.view.chosen().is_none();
-        if stepping_in {
-            self.note(Notice::UsingThis, None);
+        let round = self.first_round();
+        if let Some(who) = self.view.stepping_in() {
+            self.say_who(&who);
         }
         let job = Current {
             recording,
-            cancel: CancelToken::new(),
+            round,
+            waiting_since: None,
             started: now(),
             limit,
-            local,
-            problem: None,
+            since: Instant::now(),
+            lasted: None,
+            early: None,
             entry,
+            heard: None,
+            before: None,
+            original: None,
+            kept: false,
+            spoken: CancelToken::new(),
         };
-        self.request(id, &job, local);
+        self.request(id, &job);
+        self.prepare_clean_up();
         self.jobs.insert(id, job);
+        self.show_live(None);
+        self.write_along(id);
     }
 
-    fn request(&self, id: Id, job: &Current, local: bool) {
+    fn show_live(&mut self, id: Option<Id>) {
+        self.live = id;
+        self.view.live = None;
+    }
+
+    /// Shows what is being said while it is said, if this computer hears it.
+    fn write_along(&mut self, id: Id) {
+        let Some(job) = self.jobs.get(&id) else {
+            return;
+        };
+        let dictation = &self.view.settings.dictation;
+        let wanted = self.pill && dictation.overlay && dictation.live_text;
+        let here = *job.round.who() == Who::Here;
+        if !wanted || !here || !self.view.can_write_along() || job.recording.is_finished() {
+            return;
+        }
         let events = self.events.clone();
-        let request = Request {
+        self.worker.follow(Follow {
             recording: job.recording.clone(),
             languages: self.view.settings.listen_for(),
-            cancel: job.cancel.clone(),
-            answer: Box::new(move |answer| {
-                let _ = events.send(Event::Answered { id, local, answer });
+            cancel: job.spoken.clone(),
+            tell: Arc::new(move |words| {
+                let _ = events.send(Event::Live(id, words));
             }),
-        };
-        self.transcriber(local).transcribe(request);
+        });
+        self.show_live(Some(id));
     }
 
-    fn transcriber(&self, local: bool) -> &dyn Transcriber {
-        let chosen = self.view.settings.computers.transcribe_on.as_ref();
-        match chosen.and_then(|id| self.remotes.get(id)) {
-            Some(remote) if !local => remote,
-            _ => &self.worker,
+    fn answered(&mut self, id: Id, token: &CancelToken, answer: Answer) {
+        let current = self.jobs.get(&id);
+        if !current.is_some_and(|j| j.round.is_waiting_for(token) && j.heard.is_none()) {
+            // Someone who was given up on after all, but another one is
+            // already on it or has the text.
+            return;
         }
+        // Also if it says that someone cancelled it: nobody did, or the job
+        // would be gone.
+        let end = match answer {
+            Ok(Some(text)) if !text.trim().is_empty() => {
+                let token = token.clone();
+                if let Some(job) = self.jobs.get_mut(&id) {
+                    job.waiting_since = None;
+                    job.heard = Some(text.clone());
+                }
+                return self.clean_up(For::Dictation(id), text, &token);
+            }
+            Ok(_) => Input::Transcribed { id, text: None },
+            // The questions say themselves that the model is on its way.
+            Err(Problem::NoModel) if self.trying => Input::Transcribed { id, text: None },
+            Err(problem) => {
+                if self.ask_next(id, &problem) {
+                    return;
+                }
+                Input::TranscriptionFailed(id)
+            }
+        };
+        self.ended(id, end);
     }
 
-    fn answered(&mut self, id: Id, local: bool, answer: Answer) {
-        let noun = self.view.noun();
-        let remote = self.view.chosen().map(|r| r.about.name.clone());
-        let can_step_in = self.can_step_in();
+    /// Nobody works on its text any more.
+    fn ended(&mut self, id: Id, end: Input) {
         let Some(job) = self.jobs.get_mut(&id) else {
             return;
         };
-        if job.local != local {
-            // The other computer after all, but this one is already on it.
-            return;
-        }
-        match answer {
-            Ok(text) => {
-                let text = text.map(|t| vocab::apply(&self.view.settings.vocabulary, &t).text);
-                self.input(Input::Transcribed { id, text });
-            }
-            Err(Problem::Cancelled) => {}
-            // The questions say themselves that the model is on its way.
-            Err(Problem::NoModel) if self.trying => {
-                self.input(Input::Transcribed { id, text: None });
-            }
-            Err(problem) if !local && can_step_in && problem != Problem::TooLong => {
-                log::info!("the other computer can't do it ({problem:?}); doing it here");
-                job.local = true;
-                self.note(Notice::UsingThis, None);
-                if let Some(job) = self.jobs.get(&id) {
-                    self.request(id, job, true);
-                }
-            }
-            Err(problem) => {
-                let on = remote.filter(|_| !local);
-                job.problem = Some(explain(&problem, on.as_deref(), noun));
-                self.input(Input::TranscriptionFailed(id));
-            }
+        if job.recording.is_finished() {
+            job.waiting_since = None;
+            self.input(end);
+        } else {
+            // It won't be asked again, but someone is still speaking.
+            job.early = Some(end);
         }
     }
 
+    /// The microphone is closed, or never will be.
+    fn captured(&mut self, id: Id) {
+        // Not a moment earlier, or the music would be recorded.
+        self.let_play(id);
+        if let Some(job) = self.jobs.get_mut(&id) {
+            let length = job.recording.length();
+            let lasted = job.lasted.take();
+            if length < SHORTEST
+                && lasted.is_some_and(|l| l >= NOT_A_TAP)
+                && self.view.notice != Some(Notice::Microphone)
+            {
+                self.note(Notice::Microphone, Some(NOTICE));
+            }
+            self.input(Input::Captured { id, length });
+        }
+        self.listen_again();
+    }
+
     fn insert(&mut self, id: Id, text: String) -> Option<Input> {
-        let job = self.jobs.get(&id)?;
-        // Saved first: whatever happens next, the text isn't lost.
-        self.remember(job, &text);
-        self.view.history += 1;
+        let job = self.jobs.get_mut(&id)?;
+        let before = job.before.take();
+        // Without a history the recording stays until the text has arrived.
+        job.kept = self.view.settings.dictation.keep_history;
+        if job.kept {
+            let order = Order::Text {
+                id,
+                said: job.said(),
+                text: text.clone(),
+                original: job.original.take().or_else(|| before.clone()),
+            };
+            self.keep(order);
+        }
         if self.trying {
             self.view.tried = Some(text);
+            self.done(id);
             self.drop_job(id);
             return Some(Input::Inserted(id));
         }
         let way = Way::from(&self.view.settings.dictation);
+        let text = match before {
+            Some(_) => for_the_cursor(&text, &way).into_owned(),
+            None => text,
+        };
         let _ = self.inserter.send(Put::Text { id, text, way });
         None
     }
 
-    fn remember(&self, job: &Current, text: &str) {
-        let keep = self.view.settings.dictation.keep_history;
-        let history = lock(&self.history);
-        let result = match job.entry {
-            Some(entry) => history.resolve(entry, text, keep),
-            None => history
-                .add(job.started, &job.recording.pcm(), text, keep)
-                .map(drop),
+    /// The text is where it belongs.
+    fn done(&mut self, id: Id) {
+        let Some(job) = self.jobs.get(&id).filter(|j| !j.kept) else {
+            return;
         };
-        if let Err(e) = result {
-            log::error!("the history can't be saved: {e:#}");
+        let _ = self.keeper.send(match job.entry {
+            None => Order::Forget(id),
+            Some(entry) => Order::Resolve {
+                entry,
+                text: String::new(),
+                original: None,
+                keep: false,
+            },
+        });
+    }
+
+    /// Has a dictation written to the history, and hears how that went.
+    fn keep(&mut self, order: Order) {
+        self.saving += 1;
+        let _ = self.keeper.send(order);
+    }
+
+    fn kept(&mut self, news: News) {
+        self.view.history += 1;
+        let News::Saved { entry, reason } = news else {
+            return;
+        };
+        self.saving = self.saving.saturating_sub(1);
+        if let Some(reason) = reason {
+            // Without an entry there is nothing to try again yet.
+            let (entry, time) = match entry {
+                Some(entry) => (entry, NOTICE_WITH_BUTTON),
+                None => (0, NOTICE),
+            };
+            self.note(Notice::Failed { entry, reason }, Some(time));
         }
+    }
+
+    /// Doesn't wait for the history, which may be locked.
+    fn recording(&self, entry: i64) -> Result<Vec<f32>> {
+        history::read_recording(&self.paths.recordings(), entry)
     }
 
     fn inserted(&mut self, id: Id, outcome: Outcome) {
         self.last_use = Instant::now();
         // The first text may have led to a question.
         self.look_at_gnome();
+        let using = matches!(self.view.notice, Some(Notice::Using(_)));
         match outcome {
-            Outcome::Inserted => {}
-            Outcome::OnClipboard => self.note(Notice::OnClipboard, Some(NOTICE)),
-            Outcome::Copied => self.note(Notice::Copied, Some(NOTICE)),
+            Outcome::Inserted => self.done(id),
+            Outcome::OnClipboard => {
+                self.done(id);
+                self.note(Notice::OnClipboard, Some(NOTICE));
+            }
+            Outcome::Copied => {
+                self.done(id);
+                self.note(Notice::Copied, Some(NOTICE));
+            }
             Outcome::Failed => {
-                let job = self.jobs.get(&id);
-                let entry = job.and_then(|job| {
-                    let keeps = self.view.settings.dictation.keep_history;
-                    let reason = "the text couldn’t be typed or copied";
-                    // Without a history this is the only place left for it.
-                    (!keeps)
-                        .then(|| {
-                            lock(&self.history).add_failed(
-                                job.started,
-                                &job.recording.pcm(),
-                                reason,
-                            )
-                        })
-                        .and_then(Result::ok)
-                });
-                self.view.history += 1;
                 let reason = "Couldn’t type it".to_owned();
-                self.note(
-                    Notice::Failed {
-                        entry: entry.unwrap_or(0),
+                match self.jobs.get(&id).filter(|j| !j.kept).map(Current::said) {
+                    // Without a history this is the only place left for it.
+                    Some(said) => self.keep(Order::Failed {
+                        id,
+                        said,
+                        problem: "the text couldn’t be typed or copied".into(),
                         reason,
-                    },
-                    Some(NOTICE),
-                );
+                    }),
+                    None => self.note(Notice::Failed { entry: 0, reason }, Some(NOTICE)),
+                }
             }
         }
-        let using_this = self.view.notice == Some(Notice::UsingThis);
         self.jobs.remove(&id);
-        if using_this && self.jobs.is_empty() {
+        if using && self.jobs.is_empty() && matches!(self.view.notice, Some(Notice::Using(_))) {
             self.dismiss();
         }
         self.input(Input::Inserted(id));
@@ -1207,29 +1503,26 @@ impl Hub {
         let Some(job) = self.jobs.remove(&id) else {
             return;
         };
-        let problem = job.problem.unwrap_or_else(|| "something went wrong".into());
-        let result = {
-            let history = lock(&self.history);
-            match job.entry {
-                Some(entry) => history.set_problem(entry, &problem).map(|()| entry),
-                None => history.add_failed(job.started, &job.recording.pcm(), &problem),
-            }
+        let said = job.said();
+        let problem = job.round.problem();
+        let problem = problem.unwrap_or_else(|| "something went wrong".into());
+        let order = self.view.order();
+        let is_off = |w: &Who| self.view.computer(w).is_some_and(|r| !r.is_connected());
+        let reason = if job.round.went_on() {
+            "No computer could do it".to_owned()
+        } else if order.len() > 1 && order.iter().all(is_off) {
+            "Your computers are off".to_owned()
+        } else if is_off(job.round.who()) {
+            format!("{} is off", capital(&self.view.name(job.round.who())))
+        } else {
+            capital(&problem)
         };
-        self.view.history += 1;
-        match result {
-            Ok(entry) => {
-                let off = self
-                    .view
-                    .chosen()
-                    .filter(|r| !job.local && !r.is_connected());
-                let reason = match off {
-                    Some(remote) => format!("{} is off", capital(&remote.about.name)),
-                    None => capital(&problem),
-                };
-                self.note(Notice::Failed { entry, reason }, Some(NOTICE_WITH_BUTTON));
-            }
-            Err(e) => log::error!("the recording can't be saved: {e:#}"),
-        }
+        self.keep(Order::Failed {
+            id,
+            said,
+            problem,
+            reason,
+        });
     }
 
     fn listen_again(&mut self) {
@@ -1237,79 +1530,6 @@ impl Hub {
             let device = self.view.settings.dictation.microphone.clone();
             let _ = self.microphone.send(Hear::Meter { device });
         }
-    }
-
-    // --- Trying again from the history ---
-
-    fn retry(&mut self, entry: i64, here: bool) {
-        if !self.view.retrying.insert(entry) {
-            return;
-        }
-        let local = here || self.view.chosen().is_none() || self.view.is_stepping_in();
-        self.request_retry(entry, local);
-    }
-
-    fn request_retry(&mut self, entry: i64, local: bool) {
-        let recording = lock(&self.history).recording(entry);
-        let pcm = match recording {
-            Ok(pcm) => pcm,
-            Err(e) => {
-                log::warn!("{e:#}");
-                self.view.retrying.remove(&entry);
-                return;
-            }
-        };
-        let events = self.events.clone();
-        self.transcriber(local).transcribe(Request {
-            recording: Recording::complete(pcm),
-            languages: self.view.settings.listen_for(),
-            cancel: CancelToken::new(),
-            answer: Box::new(move |answer| {
-                let _ = events.send(Event::Retried {
-                    entry,
-                    local,
-                    answer,
-                });
-            }),
-        });
-    }
-
-    fn retried(&mut self, entry: i64, local: bool, answer: Answer) {
-        if let Err(problem) = &answer
-            && !local
-            && self.can_step_in()
-            && *problem != Problem::TooLong
-        {
-            self.request_retry(entry, true);
-            return;
-        }
-        self.view.retrying.remove(&entry);
-        let result = match answer {
-            Ok(text) => {
-                // Someone may have been quiet. Then there is nothing to keep.
-                let text = text.map(|t| vocab::apply(&self.view.settings.vocabulary, &t).text);
-                match text {
-                    Some(text) => {
-                        let keep = self.view.settings.dictation.keep_history;
-                        lock(&self.history).resolve(entry, &text, keep)
-                    }
-                    None => lock(&self.history).set_problem(entry, "nobody spoke"),
-                }
-            }
-            Err(problem) => {
-                let remote = self
-                    .view
-                    .chosen()
-                    .filter(|_| !local)
-                    .map(|r| r.about.name.clone());
-                let text = explain(&problem, remote.as_deref(), self.view.noun());
-                lock(&self.history).set_problem(entry, &text)
-            }
-        };
-        if let Err(e) = result {
-            log::warn!("{e:#}");
-        }
-        self.view.history += 1;
     }
 
     // --- Models on this computer ---
@@ -1538,7 +1758,7 @@ impl Hub {
         }
         let id = server.id.clone();
         self.connect(server);
-        self.change(Box::new(move |s| s.computers.transcribe_on = Some(id)));
+        self.change(Box::new(move |s| s.computers.put_first(Who::Computer(id))));
         self.publish();
         answer(Ok(()));
     }
@@ -1550,11 +1770,7 @@ impl Hub {
         self.remotes.remove(id);
         self.list_remotes();
         let id = id.to_owned();
-        self.change(Box::new(move |s| {
-            if s.computers.transcribe_on.as_ref() == Some(&id) {
-                s.computers.transcribe_on = None;
-            }
-        }));
+        self.change(Box::new(move |s| s.computers.leave_out(&Who::Computer(id))));
     }
 
     fn share(&mut self, on: bool) {
@@ -1571,6 +1787,7 @@ impl Hub {
                 self.clients.clone(),
                 self.view.about.clone(),
                 self.view.settings.computers.port,
+                self.reach.clone(),
                 door,
                 self.status.subscribe(),
             ));
@@ -1620,11 +1837,9 @@ impl Hub {
 
     /// What someone said into their phone goes to this computer's cursor. It
     /// isn't logged and doesn't go into the history: that's on the phone.
-    fn insert_here(&mut self, text: &str, answer: InsertAnswer) {
+    fn insert_here(&mut self, text: String, answer: InsertAnswer) {
         self.last_use = Instant::now();
-        let text = vocab::apply(&self.view.settings.vocabulary, text).text;
-        let way = Way::from(&self.view.settings.dictation);
-        let _ = self.inserter.send(Put::FromPhone { text, way, answer });
+        self.clean_up(For::Phone(answer), text, &CancelToken::new());
     }
 
     fn revoke(&mut self, client: &str) -> Result<bool> {
@@ -1693,6 +1908,14 @@ impl Hub {
                 answer.ok("");
             }
             Command::Status => answer.ok(self.describe()),
+            Command::Shared => match (&self.view.sharing_problem, &*lock(&self.outside.server)) {
+                (Some(problem), _) => answer.error(problem.clone()),
+                (None, None) => answer.error("sharing is off; turn it on with: yappr serve"),
+                (None, Some(server)) if server.is_open() => {
+                    answer.ok("Your other computers can use this one.");
+                }
+                (None, Some(_)) => answer.error("nobody can connect any more; restart Yappr"),
+            },
             Command::Models => answer.ok(self.describe_models()),
             Command::Install { model } => {
                 if catalog().speech_models().all(|m| m.id != model) {
@@ -1739,7 +1962,7 @@ impl Hub {
                         let minutes = left.as_secs().div_ceil(60);
                         answer.ok(format!("{code}\nIt works once, for {minutes} minutes."));
                     }
-                    None => answer.error("this computer isn't in a network"),
+                    None => answer.error(self.reach.problem()),
                 },
                 None => answer.error("sharing is off; turn it on with: yappr serve"),
             },
@@ -1816,26 +2039,18 @@ impl Hub {
 
     fn describe(&self) -> String {
         let v = &self.view;
-        let phase = match self.dictation.phase() {
+        let phase = match self.phase() {
             view::Phase::Idle => "ready",
             view::Phase::Recording => "recording",
             view::Phase::Transcribing => "transcribing",
             view::Phase::Inserting => "inserting",
         };
         let mut lines = vec![format!("Yappr {}: {phase}", crate::version())];
-        lines.push(match v.chosen() {
-            Some(r) => {
-                let link = match r.link {
-                    client::Link::Connected => "connected",
-                    client::Link::Connecting => "connecting",
-                    client::Link::Off => "off",
-                    client::Link::Refused(_) => "refuses this computer",
-                    client::Link::WrongCertificate => "has a different certificate; pair again",
-                };
-                format!("Transcribes on {} ({link})", r.about.name)
-            }
-            None => format!("Transcribes on this {}", v.noun()),
-        });
+        let order: Vec<String> = v.order().iter().map(|w| self.describe_who(w)).collect();
+        lines.push(format!("Transcribes on {}", order[0]));
+        if order.len() > 1 {
+            lines.push(format!("If that fails: {}", order[1..].join(", ")));
+        }
         lines.push(match &v.settings.model {
             Some(model) => format!("Model here: {}", view::model_name(model)),
             None => "Model here: none".to_owned(),
@@ -1850,6 +2065,21 @@ impl Hub {
             lines.push("The old Yappr is still running. Quit it from its tray icon.".into());
         }
         lines.join("\n")
+    }
+
+    fn describe_who(&self, who: &Who) -> String {
+        let name = self.view.name(who);
+        let Some(remote) = self.view.computer(who) else {
+            return name;
+        };
+        let link = match remote.link {
+            client::Link::Connected => "connected",
+            client::Link::Connecting => "connecting",
+            client::Link::Off => "off",
+            client::Link::Refused(_) => "refuses this computer",
+            client::Link::WrongCertificate => "has a different certificate; pair again",
+        };
+        format!("{name} ({link})")
     }
 
     fn describe_models(&self) -> String {

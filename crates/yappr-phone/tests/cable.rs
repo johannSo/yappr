@@ -7,6 +7,7 @@ use common::{Computer, Events, end, folder, listening, until};
 use std::{
     fs,
     net::{Shutdown, TcpListener, TcpStream},
+    os::unix::fs::PermissionsExt,
     path::PathBuf,
     sync::{
         Arc, Mutex,
@@ -15,7 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 use yappr_link::protocol::Typing;
-use yappr_phone::{Ended, Event, Phone, Place, State, To};
+use yappr_phone::{Cant, Ended, Event, Phone, Place, State, To};
 
 const WORDS: &str = "Hello there";
 
@@ -139,6 +140,14 @@ impl Room {
         id
     }
 
+    /// Speaks for a second, with the cable plugged in.
+    fn speak(&self) -> u64 {
+        let id = self.phone.start(Place::App, To::Phone, false).unwrap();
+        self.phone.audio(id, &[9; 32_000]);
+        self.phone.stop(id);
+        id
+    }
+
     fn end(&self, id: u64) -> Event {
         end(&self.events, id)
     }
@@ -218,6 +227,53 @@ fn an_app_that_is_closed_while_recording_finds_the_recording_again() {
             .any(|e| matches!(e, Event::Text { .. })),
         "by now the cursor is somewhere else"
     );
+}
+
+/// As if the storage was full: files can be opened, but not replaced.
+fn fill(room: &Room, full: bool) {
+    let mode = if full { 0o500 } else { 0o700 };
+    let dir = room.dir.join("phone");
+    fs::set_permissions(dir, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+#[test]
+fn a_recording_that_cant_begin_leaves_nothing_behind() {
+    let room = Room::new(20, 0);
+    fill(&room, true);
+    let result = room.phone.start(Place::App, To::Phone, false);
+    fill(&room, false);
+    assert_eq!(result, Err(Cant::Storage));
+    assert_eq!(room.phone.history(), [], "nobody would ever finish it");
+    let files = fs::read_dir(room.dir.join("phone/recordings")).unwrap();
+    assert_eq!(files.count(), 0);
+    // It works again as soon as there is room.
+    let id = room.speak();
+    assert!(matches!(room.end(id), Event::Text { .. }));
+}
+
+/// The storage was full for a moment, so only the beginning is in the file.
+#[test]
+fn a_recording_with_a_gap_in_its_file_is_saved_whole() {
+    let room = Room::new(20, 0);
+    room.computer.confuse();
+    let id = room.phone.start(Place::App, To::Phone, false).unwrap();
+    room.phone.audio(id, &[9; 16_000]);
+    let file = room.dir.join(format!("phone/recordings/{id}.pcm"));
+    fs::remove_file(&file).unwrap();
+    room.phone.audio(id, &[9; 16_000]);
+    room.phone.stop(id);
+    assert!(matches!(room.end(id), Event::Failed { .. }));
+    assert!(fs::read(&file).is_ok_and(|saved| saved == [9; 32_000]));
+}
+
+#[test]
+fn an_answer_that_nobody_understands_is_a_failure_and_not_the_end() {
+    let room = Room::new(20, 0);
+    room.computer.confuse();
+    let id = room.speak();
+    assert!(matches!(room.end(id), Event::Failed { .. }));
+    let entry = room.phone.history().remove(0);
+    assert!(!entry.busy && entry.problem.is_some());
 }
 
 #[test]

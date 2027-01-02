@@ -8,6 +8,7 @@
 //! phone app needs them too.
 
 pub mod identity;
+pub mod reach;
 pub mod server;
 
 #[cfg(test)]

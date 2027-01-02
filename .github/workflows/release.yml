@@ -4,6 +4,9 @@
 #
 # Started by hand with a tag, it makes the packages and the AppImage for that
 # version and adds those that its release doesn't have yet.
+#
+# The container image goes to GitHub's registry with the version as its tag.
+# `latest` follows when the release is published, see image.yml.
 
 name: release
 
@@ -204,3 +207,43 @@ jobs:
           # what the first try left.
           upload() { gh release upload "$TAG" dist/* --clobber; }
           upload || { sleep 20; upload; } || { sleep 60; upload; }
+
+  # From the same program as the packages. No other job waits for this one, so
+  # a release is complete without it, and it can be run again alone.
+  image:
+    needs: [check, try]
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: dist
+      - name: Build
+        run: |
+          dpkg-deb -x dist/*_amd64.deb dist/container
+          docker build --build-arg PROGRAM=ready -f packaging/container/Dockerfile \
+            --label "org.opencontainers.image.version=$VERSION" -t "yappr:$VERSION" .
+          docker image ls yappr
+      - name: Start and stop
+        run: scripts/try-image.sh "yappr:$VERSION" "$VERSION"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The registry only takes lower case.
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$VERSION"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          # What people may have downloaded already is never replaced.
+          if docker manifest inspect "$image" >/dev/null 2>&1; then
+            echo "$image is there already"
+            exit 0
+          fi
+          docker tag "yappr:$VERSION" "$image"
+          docker push "$image"

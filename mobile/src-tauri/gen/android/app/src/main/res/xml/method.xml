@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Describes the Yappr keyboard to Android. It changes between its languages
-     itself. The second one is what other keyboards look for when someone taps
-     their microphone. -->
+     itself. For what other keyboards look for when someone taps their microphone,
+     see voice.xml. -->
 <input-method xmlns:android="http://schemas.android.com/apk/res/android"
     android:settingsActivity="io.github.johannso.yappr.MainActivity"
     android:supportsInlineSuggestions="true"
@@ -10,11 +10,5 @@
         android:label="@string/keyboard_subtype"
         android:imeSubtypeMode="keyboard"
         android:imeSubtypeLocale=""
-        android:isAsciiCapable="true" />
-    <subtype
-        android:label="@string/keyboard_subtype_voice"
-        android:imeSubtypeMode="voice"
-        android:imeSubtypeLocale=""
-        android:isAuxiliary="true"
         android:isAsciiCapable="true" />
 </input-method>

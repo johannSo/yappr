@@ -435,15 +435,15 @@ impl Main {
     ) -> impl IntoElement + use<> {
         let item = &menu.items[n];
         let here = menu.at == Some(n) && !menu.only_shows;
-        let (ink, note) = if item.chosen {
-            (t.canvas, t.canvas)
+        let (ink, note, below, hover) = if item.chosen {
+            (t.canvas, t.canvas, t.ink, t.ink)
         } else if item.danger {
-            (t.danger, t.ink_2)
+            // Red is hard to read on the usual ones.
+            (t.danger, t.ink_2, t.panel, t.panel)
         } else {
-            (t.ink, t.ink_2)
+            (t.ink, t.ink_2, t.selected, t.hover)
         };
         let ring = t.accent_ink;
-        let hover = t.hover;
         div()
             .id(("item", n))
             .role(Role::MenuItem)
@@ -456,8 +456,7 @@ impl Main {
             .rounded_full()
             .border_2()
             .border_color(transparent_black())
-            .when(item.chosen, |s| s.bg(t.ink))
-            .when(here && !item.chosen, |s| s.bg(t.selected))
+            .when(here || item.chosen, |s| s.bg(below))
             .when(here && keys, |s| s.border_color(ring))
             .when(!item.chosen && !item.off && !menu.only_shows, |s| {
                 s.cursor_pointer().hover(move |s| s.bg(hover))

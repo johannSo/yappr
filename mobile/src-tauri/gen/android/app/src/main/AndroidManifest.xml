@@ -7,6 +7,11 @@
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- The phone is the microphone, in the app and in the keyboard. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- A note goes on while someone uses another app, and shows that it
+         does (NoteService.kt). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- The keys of the keyboard, as light or strong as someone likes it. -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-feature android:name="android.hardware.microphone" android:required="true" />
@@ -15,6 +20,13 @@
 
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
+
+    <!-- To see which keyboard someone uses, and which of them take speech. -->
+    <queries>
+        <intent>
+            <action android:name="android.view.InputMethod" />
+        </intent>
+    </queries>
 
     <!-- No backup: what was said and the key to the computer stay on this
          phone. -->
@@ -39,6 +51,18 @@
                 <!-- AndroidTV support -->
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
+            <!-- Holding the tile. -->
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
+            </intent-filter>
+            <!-- A voice message from another app. Some call Ogg files an
+                 application. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="audio/*" />
+                <data android:mimeType="application/ogg" />
+            </intent-filter>
         </activity>
 
         <!-- The Yappr keyboard, with a microphone above the keys. Only the
@@ -56,6 +80,39 @@
                 android:resource="@xml/method" />
         </service>
 
+        <!-- What other keyboards change to when someone taps their microphone. An
+             input method of its own, so that nobody has to turn on Yappr's
+             keyboard for it. Only the system may bind to it. -->
+        <service
+            android:name=".YapprVoiceService"
+            android:label="@string/voice_name"
+            android:permission="android.permission.BIND_INPUT_METHOD"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data
+                android:name="android.view.im"
+                android:resource="@xml/voice" />
+        </service>
+
+        <!-- The same for apps that ask whoever takes speech, such as SwiftKey.
+             Any app may open it. It is turned on in the app's settings, because
+             it makes Android ask people which app they want. -->
+        <activity
+            android:name=".VoiceInputActivity"
+            android:label="@string/voice_name"
+            android:theme="@style/Theme.yappr.Panel"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
+            android:excludeFromRecents="true"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
         <!-- The floating bubble: a microphone beside whatever text field is in
              use. An accessibility service, as nothing else is told a text
              field has focus or may type into another app. Only the system
@@ -72,6 +129,34 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/bubble" />
         </service>
+
+        <!-- The tile in Quick Settings, which records a note. Only the system
+             may bind to it. -->
+        <service
+            android:name=".YapprTileService"
+            android:label="@string/tile_name"
+            android:icon="@drawable/ic_keyboard_mic"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
+        <service
+            android:name=".NoteService"
+            android:foregroundServiceType="microphone"
+            android:exported="false" />
+        <!-- Not in Yappr's own task, or that one would come to the front. -->
+        <activity
+            android:name=".NoteActivity"
+            android:theme="@style/Theme.yappr.Unseen"
+            android:taskAffinity=""
+            android:launchMode="singleInstance"
+            android:excludeFromRecents="true"
+            android:exported="false" />
 
         <!-- The library that reads the pairing code would tell Google how it is
              used. Without these it has no way to. -->

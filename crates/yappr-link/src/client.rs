@@ -46,6 +46,9 @@ const SILENCE: Duration = Duration::from_secs(12);
 /// Typing may take a while, above all with a script of someone's own.
 const TYPING_TIME: Duration = Duration::from_secs(45);
 const TICK: Duration = Duration::from_millis(25);
+/// This often a connection may end over a finished recording. Whatever ends it
+/// may well be the recording: it could crash the other computer every time.
+const LOSSES: u32 = 3;
 /// Between attempts while nobody is dictating.
 const LONGEST_PAUSE: Duration = Duration::from_secs(15);
 
@@ -110,6 +113,8 @@ enum Order {
     Transcribe(Request),
     Manage(Manage),
     Insert(String, PutAnswer),
+    /// Connect now instead of at the next attempt.
+    Connect,
     Stop,
 }
 
@@ -196,6 +201,11 @@ impl Remote {
         let _ = self.orders.send(Order::Manage(what));
     }
 
+    /// Looks right away whether a computer that was off is back.
+    pub fn connect_now(&self) {
+        let _ = self.orders.send(Order::Connect);
+    }
+
     /// Puts text at the other computer's cursor, at most once. Without a
     /// connection it isn't sent later either: by then the cursor is
     /// somewhere else.
@@ -233,6 +243,8 @@ struct Pending {
     announced: bool,
     sent: usize,
     all_sent: bool,
+    /// How often the connection ended although everything was recorded.
+    lost: u32,
     /// Without a connection it's given up at this time.
     patience: Instant,
     /// With one, at this time.
@@ -247,6 +259,7 @@ impl Pending {
             announced: false,
             sent: 0,
             all_sent: false,
+            lost: 0,
             patience: Instant::now() + PATIENCE,
             deadline: None,
         }
@@ -254,6 +267,9 @@ impl Pending {
 
     /// The connection is gone, and with it everything the server had.
     fn start_over(&mut self) {
+        if self.request.recording.is_finished() {
+            self.lost += 1;
+        }
         self.announced = false;
         self.sent = 0;
         self.all_sent = false;
@@ -266,9 +282,9 @@ fn answer(pending: &mut Vec<Pending>, index: usize, answer: Answer) {
     (pending.remove(index).request.answer)(answer);
 }
 
-/// Gives up on what was cancelled, and without a connection on what has
-/// waited long enough. A recording still in progress never gives up: the
-/// connection may be back before it ends.
+/// Gives up on what was cancelled or lost too often, and without a connection
+/// on what has waited long enough. A recording still in progress never gives
+/// up: the connection may be back before it ends.
 fn tidy(pending: &mut Vec<Pending>, connected: bool) -> Vec<u64> {
     let mut cancelled = Vec::new();
     let mut index = 0;
@@ -279,6 +295,7 @@ fn tidy(pending: &mut Vec<Pending>, connected: bool) -> Vec<u64> {
             answer(pending, index, Err(Problem::Cancelled));
         } else if (!connected && p.request.recording.is_finished() && p.patience <= now)
             || p.deadline.is_some_and(|d| d <= now)
+            || p.lost >= LOSSES
         {
             cancelled.push(p.id);
             answer(pending, index, Err(Problem::Unreachable));
@@ -315,7 +332,7 @@ async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<Order>) {
                 result = &mut connecting => break result,
                 order = inbox.recv() => match order {
                     Some(Order::Transcribe(request)) => pending.push(Pending::new(request)),
-                    Some(Order::Manage(_)) => {}
+                    Some(Order::Manage(_) | Order::Connect) => {}
                     Some(Order::Insert(_, answer)) => answer(Put::NotSent),
                     Some(Order::Stop) | None => return give_up(pending),
                 },
@@ -366,6 +383,7 @@ async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<Order>) {
                     tokio::select! {
                         order = inbox.recv() => match order {
                             Some(Order::Transcribe(request)) => pending.push(Pending::new(request)),
+                            Some(Order::Connect) => break,
                             Some(Order::Manage(_)) => {}
                             Some(Order::Insert(_, answer)) => answer(Put::NotSent),
                             Some(Order::Stop) | None => return give_up(pending),
@@ -641,6 +659,7 @@ async fn session(
                     }
                 }
                 Some(Order::Manage(what)) => send(&mut socket, &ToServer::Manage(what)).await,
+                Some(Order::Connect) => Ok(()),
                 Some(Order::Insert(text, answer)) => {
                     let id = u64::from_le_bytes(random());
                     let until = Instant::now() + TYPING_TIME;
@@ -693,6 +712,7 @@ async fn flush(socket: &mut Socket, pending: &mut [Pending]) -> anyhow::Result<(
             let start = ToServer::Start {
                 id: p.id,
                 languages: p.request.languages.clone(),
+                can_wait: p.request.can_wait,
             };
             send(socket, &start).await?;
             p.announced = true;

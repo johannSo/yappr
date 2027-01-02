@@ -21,6 +21,7 @@ import {
   type Computer,
   type Snapshot,
 } from "../phone";
+import { Order, orderOf } from "./Order";
 
 const LINKS = {
   connecting: ["ring", "connecting"],
@@ -37,12 +38,16 @@ export const Settings = ({
   chosen,
   onTyping,
   onKeyboard,
+  onTile,
+  onVoice,
   onAdd,
 }: {
   now: Snapshot;
   chosen: Computer;
   onTyping: () => void;
   onKeyboard: () => void;
+  onTile: () => void;
+  onVoice: () => void;
   onAdd: () => void;
 }) => {
   const status = useStatus();
@@ -50,6 +55,7 @@ export const Settings = ({
   const keyboard = useSwitch("keyboard", status.keyboardEnabled, onTyping);
   const [forgetting, setForgetting] = useState<Computer | null>(null);
   const [picking, setPicking] = useState(false);
+  const [sorting, setSorting] = useState(false);
   const [spoken, setSpoken] = useState("");
   const [version, setVersion] = useState("");
   const { languages } = now.settings;
@@ -57,6 +63,9 @@ export const Settings = ({
   useEffect(() => void getVersion().then(setVersion), []);
   const far = transcriberOf(now) ?? chosen;
 
+  if (sorting) {
+    return <Order now={now} onBack={() => setSorting(false)} />;
+  }
   if (picking) {
     return (
       <Page
@@ -113,6 +122,16 @@ export const Settings = ({
             }
           />
         ))}
+        {now.computers.length > 1 && (
+          <Row
+            title="Transcribe on"
+            below={orderOf(now)
+              .map((c) => c.name)
+              .join(", then ")}
+            right={<Icon name="forward" size={24} />}
+            onClick={() => setSorting(true)}
+          />
+        )}
         <Row
           left={<Round name="scan" />}
           title="Add a computer"
@@ -168,6 +187,24 @@ export const Settings = ({
           }
           onClick={keyboard.on ? onKeyboard : onTyping}
         />
+        <Row
+          left={<Round name="mic" />}
+          title="Your own keyboard"
+          below="Speak with the microphone button of SwiftKey and others"
+          right={<Icon name="forward" size={24} />}
+          onClick={onVoice}
+        />
+      </div>
+
+      <Section>Notes</Section>
+      <div className="rows">
+        <Row
+          left={<Round name="mic" />}
+          title="A tile for notes"
+          below="In Quick Settings. Speak one from any app"
+          right={<Icon name="forward" size={24} />}
+          onClick={onTile}
+        />
       </div>
 
       <Section>Dictation</Section>
@@ -180,7 +217,7 @@ export const Settings = ({
         />
         <Row
           title="Keep a history"
-          below="Only on this phone. Without it, only recordings that failed are kept"
+          below="Only on this phone. Without it, only notes and recordings that failed are kept"
           right={
             <Toggle
               on={now.settings.keep_history}

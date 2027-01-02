@@ -1,11 +1,15 @@
 //! Runs the models in the store: picks the processor, falls back to the CPU,
 //! and measures.
 
-use super::{CancelToken, Detector, EngineError, LoadedModel, Processor, Vad, gpu, transcribe};
+use super::{
+    CancelToken, Detector, EngineError, LoadedModel, Processor, Vad, gpu, live::first_words,
+    transcribe,
+};
 use crate::{
     audio,
     catalog::{LanguagePlan, Model, catalog},
     download::Store,
+    live::Ear,
     worker::{Engine, Speeds},
 };
 use std::{
@@ -29,6 +33,8 @@ pub struct LocalEngine {
     loaded: Option<(String, LoadedModel)>,
     /// Models that failed on the graphics card since the app started.
     not_on_gpu: HashSet<String>,
+    /// Another engine got stuck, and that is the graphics driver's doing.
+    never_on_gpu: bool,
 }
 
 impl LocalEngine {
@@ -41,7 +47,17 @@ impl LocalEngine {
             detector: None,
             loaded: None,
             not_on_gpu: HashSet::new(),
+            never_on_gpu: false,
         }
+    }
+
+    pub fn without_gpu(mut self) -> Self {
+        self.never_on_gpu = true;
+        self
+    }
+
+    fn may_use_gpu(&self, model: &Model) -> bool {
+        !self.never_on_gpu && !self.not_on_gpu.contains(&model.id) && gpu().is_some()
     }
 
     fn find(&self, id: &str) -> Result<&'static Model, EngineError> {
@@ -59,7 +75,7 @@ impl LocalEngine {
     }
 
     fn choose(&self, model: &Model) -> Processor {
-        if self.not_on_gpu.contains(&model.id) || gpu().is_none() || !self.fits_gpu(model) {
+        if !self.may_use_gpu(model) || !self.fits_gpu(model) {
             return Processor::Cpu;
         }
         match (
@@ -100,6 +116,14 @@ impl LocalEngine {
         Ok(())
     }
 
+    fn load_vad(&mut self) -> Result<(), EngineError> {
+        if self.vad.is_none() {
+            let vad = Vad::load(&self.cache).map_err(|e| EngineError::Failed(format!("{e:#}")))?;
+            self.vad = Some(vad);
+        }
+        Ok(())
+    }
+
     fn run(
         &mut self,
         model: &'static Model,
@@ -107,10 +131,7 @@ impl LocalEngine {
         plan: &LanguagePlan,
         cancel: &CancelToken,
     ) -> Result<Option<String>, EngineError> {
-        if self.vad.is_none() {
-            let vad = Vad::load(&self.cache).map_err(|e| EngineError::Failed(format!("{e:#}")))?;
-            self.vad = Some(vad);
-        }
+        self.load_vad()?;
         if matches!(plan, LanguagePlan::Detector(_)) && self.detector.is_none() {
             let detector = catalog().detector();
             if self.store.is_installed(detector) {
@@ -170,17 +191,54 @@ impl Engine for LocalEngine {
             self.load_model(model)?;
             result = self.run(model, pcm, &plan, cancel);
         }
-        if result.is_err() {
-            // A model that failed may be in an odd state.
-            self.loaded = None;
-        } else {
-            log::info!(
+        match &result {
+            Ok(_) => log::info!(
                 "transcribed {:.1} s of audio in {:.2} s",
                 audio::seconds(pcm.len()),
                 started.elapsed().as_secs_f64()
-            );
+            ),
+            // The model is fine, and whoever is next wants it right away.
+            Err(EngineError::Cancelled) => {}
+            // A model that failed may be in an odd state.
+            Err(_) => self.loaded = None,
         }
         result
+    }
+
+    fn follow(
+        &mut self,
+        model: &str,
+        languages: &[String],
+        ear: &mut dyn Ear,
+    ) -> Result<(), EngineError> {
+        let model = self.find(model)?;
+        if !model.capabilities.streaming {
+            return Ok(());
+        }
+        let language = match model.plan(languages) {
+            LanguagePlan::Fixed(code) => Some(code),
+            LanguagePlan::Model => None,
+            // None of the models that can do this needs the detector.
+            LanguagePlan::Detector(_) => return Ok(()),
+        };
+        self.load_model(model)?;
+        self.load_vad()?;
+        let (Some(vad), Some((_, loaded))) = (&mut self.vad, &mut self.loaded) else {
+            return Err(EngineError::Failed("nothing is loaded".into()));
+        };
+        let Some(first) = first_words(vad, ear)? else {
+            return Ok(());
+        };
+        let limited = model.max_audio_seconds.is_some();
+        match loaded.follow(first, language.as_deref(), limited, ear) {
+            // The usual end. The model is fine and needed right away.
+            Err(EngineError::Cancelled) => Ok(()),
+            Err(e) => {
+                self.loaded = None;
+                Err(e)
+            }
+            Ok(()) => Ok(()),
+        }
     }
 
     fn unload(&mut self) {
@@ -192,7 +250,7 @@ impl Engine for LocalEngine {
     fn measure(&mut self, model: &str, cancel: &CancelToken) -> Result<(), EngineError> {
         let model = self.find(model)?;
         let mut processors = vec![Processor::Cpu];
-        if gpu().is_some() && !self.not_on_gpu.contains(&model.id) {
+        if self.may_use_gpu(model) {
             processors.push(Processor::Gpu);
         }
         let once = audio::parse_wav(SAMPLE).map_err(|e| EngineError::Failed(e.to_string()))?;

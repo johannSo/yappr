@@ -14,6 +14,7 @@ import {
   type Snapshot,
 } from "../phone";
 import { dayOf, EntryRow } from "./History";
+import { orderOf } from "./Order";
 
 /** Shorter than this is a tap. */
 const TAP = 350;
@@ -37,9 +38,26 @@ export const Dictation = ({
   const status = useStatus();
   const { name, link } = chosen;
   const there = now.settings.to_computer && canType(chosen);
-  // Another computer transcribes while the chosen one can't.
+  // Another computer transcribes while the first choice can't.
+  const first = orderOf(now)[0] ?? chosen;
   const transcriber = transcriberOf(now);
-  const helper = transcriber?.id === chosen.id ? undefined : transcriber?.name;
+  const helper = transcriber?.id === first.id ? undefined : transcriber?.name;
+  const stepped_in =
+    now.computers.find((c) => c.id === now.stepped_in)?.name ?? helper;
+  // What it means that someone is off: one for its model, one for its cursor.
+  const off: [Computer, string][] = [];
+  if (first.link === "off") {
+    const copied =
+      there && first === chosen ? ", and the text is copied on this phone" : "";
+    off.push([
+      first,
+      helper
+        ? `Until it’s back, ${helper} turns speech into text${copied}.`
+        : "Turn it on, or check the network. Until then your recordings wait here.",
+    ]);
+  }
+  if (there && link === "off" && first !== chosen)
+    off.push([chosen, "Until it’s back, the text is copied on this phone."]);
   const today = entries
     // What is being said right now is in the title already.
     .filter((e) => dayOf(e.id) === "Today" && !(e.busy && phase !== "idle"))
@@ -69,7 +87,10 @@ export const Dictation = ({
         : "The text is copied on this phone",
     ],
     recording: ["Listening", "Let go when you’re done"],
-    writing: ["Writing", "Your text is on its way"],
+    writing: [
+      "Writing",
+      stepped_in ? `Using ${stepped_in}` : "Your text is on its way",
+    ],
   }[phase];
 
   return (
@@ -148,9 +169,10 @@ export const Dictation = ({
         </button>
       </div>
 
-      {link === "off" && (
+      {off.map(([c, words]) => (
         <Card
-          title={`${name} is off`}
+          key={c.id}
+          title={`${c.name} is off`}
           action={
             <Button size="small" onClick={() => void reconnect()}>
               Try again
@@ -159,11 +181,9 @@ export const Dictation = ({
         >
           {!status.localNetwork
             ? "This phone may not look for it. Allow nearby devices in Settings."
-            : helper
-              ? `Until it’s back, ${helper} turns speech into text${there ? ", and the text is copied on this phone" : ""}.`
-              : "Turn it on, or check the network. Until then your recordings wait here."}
+            : words}
         </Card>
-      )}
+      ))}
       {(link === "not-paired" || link === "wrong-computer") && (
         <Card title={`${name} doesn’t know this phone any more`}>
           Forget it in Settings, then pair it with a new code.
@@ -177,8 +197,8 @@ export const Dictation = ({
       {link === "computer-too-old" && (
         <Card title={`${name} needs a newer Yappr`}>Update it there.</Card>
       )}
-      {link === "connected" && chosen.no_model && !helper && (
-        <Card title={`${name} has no model yet`}>
+      {first.link === "connected" && first.no_model && !helper && (
+        <Card title={`${first.name} has no model yet`}>
           Open Yappr there and download one.
         </Card>
       )}

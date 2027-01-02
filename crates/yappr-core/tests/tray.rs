@@ -11,15 +11,16 @@ use std::{
 use yappr_core::{
     app::{App, Do, Parts},
     catalog::catalog,
+    clean_up,
     handy::Places,
     insert::{Inserter, Outcome, Way},
     ipc::{self, Command as Key, Listener},
     media,
-    net::identity::about_this_computer,
+    net::{identity::about_this_computer, reach::Reach},
     paths::Paths,
     recorder::FileMicrophone,
     subprocess,
-    worker::fake::Fixed,
+    worker::fake::{Fixed, always},
 };
 use zbus::{Connection, Message, OwnedVariant, block_on};
 
@@ -192,10 +193,12 @@ fn the_icon_is_an_ear_then_a_brain_then_the_logo_again() {
         microphone: Box::new(FileMicrophone::new(speech.into())),
         inserter: Box::new(Nowhere),
         players: Box::new(media::Bus::default()),
-        engine: Some(Box::new(Fixed::new("Words.", Duration::from_secs(2)))),
+        engine: Some(always(Fixed::new("Words.", Duration::from_secs(2)))),
+        clean_up: Box::new(clean_up::Helper::new("no-helper".into())),
         model_host: "http://127.0.0.1:9".into(),
         updater: None,
         handy: Places::from_env(),
+        reach: Reach::default(),
     })
     .unwrap();
     let listener = Listener::bind(&paths).unwrap().unwrap();

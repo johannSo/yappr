@@ -60,8 +60,12 @@ export interface Snapshot {
   computers: Computer[];
   /** The one whose cursor is meant. */
   chosen: string | null;
-  /** The chosen one, or another while that one can't. */
+  /** The ids of those that transcribe, the first choice first. */
+  order: string[];
+  /** The first of them that can right now. */
   transcriber: string | null;
+  /** The one that has what is being said or written, if it was passed on. */
+  stepped_in: string | null;
   settings: Settings;
   phone: string;
 }
@@ -78,6 +82,15 @@ export interface Entry {
   problem: string | null;
   typed_on: string | null;
   busy: boolean;
+  /** It came from another app. */
+  shared: boolean;
+}
+
+/** What another app shared, while its page is open. */
+export interface Shown {
+  id: number;
+  /** Then there is no entry for it. */
+  refused: "too-long" | "unreadable" | "silent" | "storage" | null;
 }
 
 /** One that someone added on purpose. */
@@ -101,10 +114,13 @@ export const pair = (text: string) => invoke<void>("pair", { text });
 export const unpair = (id: string) => invoke<void>("unpair", { id });
 /** Text goes to this computer's cursor from now on. */
 export const choose = (id: string) => invoke<void>("choose", { id });
+/** Whoever isn't in it doesn't transcribe. */
+export const sort = (order: string[]) => invoke<void>("sort", { order });
 export const reconnect = () => invoke<void>("reconnect");
 export const again = (id: number) => invoke<void>("again", { id });
 export const remove = (id: number) => invoke<void>("delete", { id });
 export const clearHistory = () => invoke<void>("clear_history");
+export const closeShown = (id: number) => invoke<void>("close_shown", { id });
 /** What the keyboard learned from typing. */
 export const forgetWords = () => invoke<void>("forget_words");
 /** Shows it to the computers, too. False if it can't be a word. */
@@ -133,10 +149,10 @@ export const useSnapshot = (): Snapshot | null => {
 };
 
 /** What `command` answers, again after each event of this type. */
-const useList = <T,>(command: string, type: string): T[] | null => {
-  const [all, setAll] = useState<T[] | null>(null);
+const useAnswer = <T,>(command: string, type: string): T | null => {
+  const [all, setAll] = useState<T | null>(null);
   useEffect(() => {
-    const read = () => void invoke<T[]>(command).then(setAll);
+    const read = () => void invoke<T | null>(command).then(setAll);
     const stop = listen<Event>("phone", ({ payload }) => {
       if (payload.type === type) read();
     });
@@ -146,5 +162,6 @@ const useList = <T,>(command: string, type: string): T[] | null => {
   return all;
 };
 
-export const useHistory = () => useList<Entry>("history", "history");
-export const useWords = () => useList<Word>("words", "words");
+export const useHistory = () => useAnswer<Entry[]>("history", "history");
+export const useWords = () => useAnswer<Word[]>("words", "words");
+export const useShown = () => useAnswer<Shown>("shown", "shared");

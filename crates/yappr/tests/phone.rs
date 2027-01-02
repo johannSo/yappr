@@ -2,14 +2,14 @@
 
 mod common;
 
-use common::{Computer, free_port, until, wait};
+use common::{CLEANED, Computer, SPOKEN, free_port, until, wait};
 use std::{
     fs,
     path::PathBuf,
     sync::{Arc, Mutex},
 };
 use yappr_link::protocol::Typing;
-use yappr_phone::{Cant, Ended, Event, Phone, Place, State, To};
+use yappr_phone::{Cant, Ended, Event, Phone, Place, State, To, shared::Sound};
 
 const WORDS: &str = "Words from desktop.";
 
@@ -195,6 +195,92 @@ fn the_computers_vocabulary_counts_for_what_it_types() {
 }
 
 #[test]
+fn the_computer_decides_how_text_comes_out_only_for_itself() {
+    let mut desktop = Computer::new("desktop").with_model();
+    desktop.set("YAPPR_TEST_ENGINE", "Uh, words from desktop.");
+    desktop.change_settings(&format!(
+        "[computers]\nshare = true\nport = {}\n\n[output]\nleave_out = true\nfull_stop = \"never\"",
+        free_port()
+    ));
+    desktop.start();
+    let pocket = Pocket::new(&desktop);
+    pocket.pair(&desktop);
+    desktop.run(&["clients", "typing", "Pixel", "on"]);
+    pocket.dictate(To::Computer);
+    assert_eq!(pocket.there().0, Ended::Typed);
+    assert_eq!(desktop.typed(), "Words from desktop");
+
+    let id = pocket.dictate(To::Phone);
+    let text = pocket.event("the text", |e| match e {
+        Event::Text { id: i, text, .. } if *i == id => Some(text.clone()),
+        _ => None,
+    });
+    assert_eq!(text, "Uh, words from desktop.");
+}
+
+#[test]
+fn spoken_symbols_count_for_what_a_computer_types() {
+    let said = "Look at slash home. New line. We need three chairs.";
+    let mut desktop = Computer::new("desktop").with_model();
+    desktop.set("YAPPR_TEST_ENGINE", said);
+    desktop.change_settings(&format!(
+        "[computers]\nshare = true\nport = {}\n\n[dictation]\nspoken_symbols = true\nnumbers = \"digits\"",
+        free_port()
+    ));
+    desktop.start();
+    let pocket = Pocket::new(&desktop);
+    pocket.pair(&desktop);
+    desktop.run(&["clients", "typing", "Pixel", "on"]);
+    pocket.dictate(To::Computer);
+    assert_eq!(pocket.there().0, Ended::Typed);
+    // On one line: nobody at the phone sees what a line break would do.
+    assert_eq!(desktop.typed(), "Look at /home. We need 3 chairs.");
+
+    // The phone writes this one itself, and has no such settings.
+    let id = pocket.dictate(To::Phone);
+    let text = pocket.event("the text", |e| match e {
+        Event::Text { id: i, text, .. } if *i == id => Some(text.clone()),
+        _ => None,
+    });
+    assert_eq!(text, said);
+}
+
+#[test]
+fn a_computer_cleans_up_what_it_types_but_not_what_goes_back_to_the_phone() {
+    let mut desktop = Computer::new("desktop").with_model().with_clean_up();
+    desktop.change_settings(&format!(
+        "[computers]\nshare = true\nport = {}",
+        free_port()
+    ));
+    desktop.start();
+    let pocket = Pocket::new(&desktop);
+    pocket.pair(&desktop);
+    desktop.run(&["clients", "typing", "Pixel", "on"]);
+    pocket.until_typing(Typing::Allowed);
+
+    let id = pocket.dictate(To::Phone);
+    let text = pocket.event("the text", |e| match e {
+        Event::Text { id: i, text, .. } if *i == id => Some(text.clone()),
+        _ => None,
+    });
+    assert_eq!(text, SPOKEN.trim());
+    assert_eq!(desktop.clean_ups(), (0, 0));
+
+    pocket.dictate(To::Computer);
+    assert_eq!(pocket.there(), (Ended::Typed, None));
+    assert_eq!(desktop.typed(), CLEANED);
+    assert_eq!(desktop.clean_ups(), (1, 1));
+
+    // The phone doesn't wait forever for a model that is stuck.
+    desktop.clean_up_is("stuck");
+    pocket.dictate(To::Computer);
+    assert_eq!(pocket.there(), (Ended::Typed, None));
+    assert_eq!(desktop.typed(), [CLEANED, SPOKEN.trim()].concat());
+    assert!(desktop.history().is_empty());
+    assert!(!desktop.log().contains("the door"));
+}
+
+#[test]
 fn without_the_computer_the_recording_waits_and_can_be_tried_again() {
     let mut desktop = desktop();
     let pocket = Pocket::new(&desktop);
@@ -218,6 +304,100 @@ fn without_the_computer_the_recording_waits_and_can_be_tried_again() {
     });
     assert_eq!(pocket.recordings(), 0);
     assert_eq!(desktop.typed(), "");
+}
+
+#[test]
+fn a_note_from_the_tile_is_only_in_the_phones_history() {
+    let mut desktop = desktop();
+    let pocket = Pocket::new(&desktop);
+    pocket.pair(&desktop);
+    desktop.run(&["clients", "typing", "Pixel", "on"]);
+    pocket.until_typing(Typing::Allowed);
+    let note = || {
+        let id = pocket.phone.start(Place::Tile, To::History, false).unwrap();
+        pocket.speak(id, 1.);
+        pocket.phone.stop(id);
+        id
+    };
+    let id = note();
+    pocket.event("the note", |e| match e {
+        Event::Saved { id: i, .. } => (*i == id).then_some(()),
+        _ => None,
+    });
+    assert_eq!(pocket.phone.history()[0].text.as_deref(), Some(WORDS));
+
+    desktop.kill();
+    pocket.until_link(State::Off);
+    let id = note();
+    pocket.event("the problem", |e| match e {
+        Event::Failed { id: i, .. } => (*i == id).then_some(()),
+        _ => None,
+    });
+    assert_eq!(pocket.recordings(), 1);
+    desktop.start();
+    pocket.phone.reconnect();
+    pocket.until_link(State::Connected);
+    pocket.phone.again(id).unwrap();
+    until("the text", 20., || {
+        (pocket.phone.history()[0].text.as_deref() == Some(WORDS)).then_some(())
+    });
+    assert_eq!((pocket.recordings(), pocket.phone.history().len()), (0, 2));
+    assert_eq!((desktop.typed(), desktop.history().len()), ("".into(), 0));
+    assert!(!desktop.log().contains("Words from"));
+}
+
+#[test]
+fn a_voice_message_from_another_app_waits_for_the_computer_too() {
+    let mut desktop = desktop();
+    let pocket = Pocket::new(&desktop);
+    pocket.pair(&desktop);
+    desktop.run(&["clients", "typing", "Pixel", "on"]);
+    pocket.until_typing(Typing::Allowed);
+    let share = || {
+        let id = pocket.phone.share().unwrap();
+        // As Android decodes Opus, and loud enough to be a voice.
+        let sound = Sound {
+            rate: 48_000,
+            channels: 1,
+            encoding: 2,
+        };
+        let pcm: Vec<u8> = (0..48_000)
+            .flat_map(|n| (((n as f32 * 0.07).sin() * 8000.) as i16).to_le_bytes())
+            .collect();
+        for piece in pcm.chunks(1920) {
+            assert!(pocket.phone.shared_sound(id, sound, piece));
+        }
+        pocket.phone.shared(id, true);
+        id
+    };
+    let text = |id| {
+        until("the text", 20., || {
+            let entries = pocket.phone.history();
+            let entry = entries.into_iter().find(|e| e.id == id)?;
+            (entry.text.as_deref() == Some(WORDS)).then_some(())
+        });
+    };
+    text(share());
+
+    desktop.kill();
+    pocket.until_link(State::Off);
+    let id = share();
+    let problem = pocket.event("the problem", |e| match e {
+        Event::Failed { problem, .. } => Some(problem.clone()),
+        _ => None,
+    });
+    assert_eq!(problem, "desktop didn’t answer");
+    assert_eq!(pocket.recordings(), 1);
+    desktop.start();
+    pocket.phone.reconnect();
+    pocket.until_link(State::Connected);
+    pocket.phone.again(id).unwrap();
+    text(id);
+    assert_eq!(pocket.recordings(), 0);
+    // The phone may type there, but nobody asked for that.
+    assert_eq!((desktop.typed(), desktop.history().len()), ("".into(), 0));
+    desktop.kill();
+    assert!(!desktop.log().contains("Words from"));
 }
 
 #[test]

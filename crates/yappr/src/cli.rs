@@ -1,5 +1,6 @@
-use crate::{background, fakes};
+use crate::{background, fakes, serving};
 use anyhow::{Context, Result, bail};
+use qrcode::{EcLevel, QrCode, render::unicode::Dense1x2};
 use std::{
     io::{IsTerminal, Write},
     path::Path,
@@ -7,11 +8,13 @@ use std::{
     time::{Duration, Instant},
 };
 use yappr_core::{
-    audio,
+    audio_file::{self, Unusable},
     catalog::{self, catalog},
+    clean_up,
     download::Store,
-    engine::{self, CancelToken, LocalEngine},
+    engine::{self, CancelToken, LocalEngine, segments},
     ipc::{self, Command},
+    net::reach,
     paths::Paths,
     service, settings,
     worker::{Engine as _, Problem, Speeds},
@@ -36,7 +39,8 @@ yappr stop               stop and insert the text
 yappr toggle             start or stop
 yappr cancel             throw the recording away
 yappr status             what Yappr is doing
-yappr transcribe FILE    print what is said in a WAV file
+  --shared               whether others can use this computer right now
+yappr transcribe FILE    print what is said in an audio file
   --model ID             with this model
 yappr models             the installed models
   list [--all]           the installed models, or every one there is
@@ -44,7 +48,9 @@ yappr models             the installed models
   remove ID              delete one
   use ID                 transcribe with this one
 yappr serve              let your other computers use this one
+  --foreground           and do nothing else, until it is stopped
 yappr pair               print a code for another computer
+  --qr                   and as a picture, for a phone
 yappr pair CODE          use the computer this code comes from; with - instead
                          of the code, it is read from the input
 yappr clients            the computers that may use this one
@@ -77,6 +83,7 @@ fn dispatch(args: &[&str]) -> Result<()> {
         ["toggle" | "--toggle"] => tell(&Command::Toggle),
         ["cancel" | "--cancel"] => tell(&Command::Cancel),
         ["status"] => tell(&Command::Status),
+        ["status", "--shared"] => tell(&Command::Shared),
         ["update"] => tell(&Command::Update),
         ["quit"] => tell(&Command::Quit),
         ["transcribe", file] => transcribe(Path::new(file), None),
@@ -84,7 +91,9 @@ fn dispatch(args: &[&str]) -> Result<()> {
             transcribe(Path::new(file), Some(id))
         }
         ["models"] | ["models", "list"] => {
-            if ask(&Command::Models)?.is_none() {
+            if let Some(answer) = ask(&Command::Models)? {
+                show(&answer);
+            } else {
                 let store = store(&Paths::from_env()?);
                 let installed = store.installed(catalog());
                 installed.iter().for_each(|m| say!("{}", m.id));
@@ -114,7 +123,16 @@ fn dispatch(args: &[&str]) -> Result<()> {
         ["models", "remove", id] => tell_running(&Command::Remove { model: model(id) }),
         ["models", "use", id] => tell_running(&Command::Use { model: model(id) }),
         ["serve"] => tell_running(&Command::Serve),
+        ["serve", "--foreground"] => serving::run(),
         ["pair"] => tell_running(&Command::Pair),
+        ["pair", "--qr"] => {
+            let answer = ask_running(&Command::Pair)?;
+            if let Some(picture) = answer.lines().next().and_then(picture) {
+                say!("{picture}");
+            }
+            say!("{answer}");
+            Ok(())
+        }
         // Without showing the code to everyone who can list processes.
         ["pair", "-"] => {
             let mut code = String::new();
@@ -131,6 +149,8 @@ fn dispatch(args: &[&str]) -> Result<()> {
             client: model(client),
             may: *may == "on",
         }),
+        // Not for people: the app starts itself with it, see `clean_up`.
+        [clean_up::COMMAND, model] => clean_up::help(Path::new(model)),
         ["help" | "--help" | "-h"] => {
             say!("{}", HELP.trim_end());
             Ok(())
@@ -143,8 +163,8 @@ fn dispatch(args: &[&str]) -> Result<()> {
     }
 }
 
-/// Sends a command and prints the answer. `None` if Yappr isn't running.
-fn ask(command: &Command) -> Result<Option<()>> {
+/// Sends a command. `None` if Yappr isn't running.
+fn ask(command: &Command) -> Result<Option<String>> {
     let live = std::io::stderr().is_terminal();
     let answer = ipc::send(&Paths::from_env()?, command, |progress| {
         if live {
@@ -155,15 +175,18 @@ fn ask(command: &Command) -> Result<Option<()>> {
     if live && matches!(command, Command::Install { .. }) {
         eprintln!();
     }
-    Ok(answer?.map(|text| {
-        if !text.is_empty() {
-            say!("{text}");
-        }
-    }))
+    answer
+}
+
+fn show(answer: &str) {
+    if !answer.is_empty() {
+        say!("{answer}");
+    }
 }
 
 fn tell(command: &Command) -> Result<()> {
-    if ask(command)?.is_some() {
+    if let Some(answer) = ask(command)? {
+        show(&answer);
         return Ok(());
     }
     if std::os::unix::net::UnixStream::connect(Paths::from_env()?.old_socket()).is_ok() {
@@ -174,10 +197,17 @@ fn tell(command: &Command) -> Result<()> {
 
 /// The same for commands that are worth starting Yappr for.
 fn tell_running(command: &Command) -> Result<()> {
-    if ask(command)?.is_some() {
-        return Ok(());
+    show(&ask_running(command)?);
+    Ok(())
+}
+
+fn ask_running(command: &Command) -> Result<String> {
+    if let Some(answer) = ask(command)? {
+        return Ok(answer);
     }
-    if !service::start() {
+    // In a container it is the first program, which is either about to answer
+    // or not there at all.
+    if !reach::in_container() && !service::start() {
         // During a trial only the launcher knows which version should run.
         let program = match fakes::installed(&Paths::from_env()?) {
             Some(installed) => installed.launcher(),
@@ -194,11 +224,23 @@ fn tell_running(command: &Command) -> Result<()> {
     let started = Instant::now();
     while started.elapsed() < Duration::from_secs(10) {
         std::thread::sleep(Duration::from_millis(100));
-        if ask(command)?.is_some() {
-            return Ok(());
+        if let Some(answer) = ask(command)? {
+            return Ok(answer);
         }
     }
     bail!("Yappr didn't start")
+}
+
+/// Two squares in each character, black on white whatever the terminal looks
+/// like, because not every phone reads it the other way round.
+fn picture(code: &str) -> Option<String> {
+    let code = QrCode::with_error_correction_level(code, EcLevel::L).ok()?;
+    let squares = code.render::<Dense1x2>().build();
+    let lines: Vec<_> = squares
+        .lines()
+        .map(|line| format!("\x1b[30;107m{line}\x1b[0m"))
+        .collect();
+    Some(lines.join("\n"))
 }
 
 fn store(paths: &Paths) -> Store {
@@ -221,7 +263,12 @@ fn transcribe(file: &Path, model: Option<&str>) -> Result<()> {
     if !store.is_installed(model) {
         bail!("{id} isn't installed; run: yappr models install {id}");
     }
-    let pcm = audio::read_wav(file)?;
+    let cancel = CancelToken::new();
+    let contents = audio_file::read(file, None, &cancel)
+        .map_err(|e| anyhow::anyhow!("{}: {e}. {}", file.display(), e.more()))?;
+    if contents.damaged {
+        eprintln!("Part of this file is damaged, so some of the text may be missing.");
+    }
     for device in engine::describe_devices() {
         log::debug!("device: {device}");
     }
@@ -229,16 +276,21 @@ fn transcribe(file: &Path, model: Option<&str>) -> Result<()> {
     let mut engine = LocalEngine::new(store, paths.data.join("vad"), speeds);
     engine.load(&id)?;
     let started = Instant::now();
-    let text = engine
-        .transcribe(&id, &pcm, &settings.listen_for(), &CancelToken::new())
-        .map_err(|e| match Problem::from(e) {
-            Problem::OutOfMemory => anyhow::anyhow!("there isn't enough memory for this model"),
-            other => anyhow::anyhow!("the model failed: {other:?}"),
-        })?;
+    let mut texts = Vec::new();
+    for pcm in (0..).map_while(|n| contents.piece(n)) {
+        let text = engine
+            .transcribe(&id, &pcm, &settings.listen_for(), &cancel)
+            .map_err(|e| match Problem::from(e) {
+                Problem::OutOfMemory => anyhow::anyhow!("there isn't enough memory for this model"),
+                other => anyhow::anyhow!("the model failed: {other:?}"),
+            })?;
+        texts.extend(text);
+    }
     log::debug!("took {:.2} s", started.elapsed().as_secs_f64());
-    match text {
-        Some(text) => say!("{text}"),
-        None => eprintln!("Nobody speaks in this file."),
+    if texts.is_empty() {
+        eprintln!("{}.", Unusable::Silent);
+    } else {
+        say!("{}", segments::join(&texts));
     }
     Ok(())
 }

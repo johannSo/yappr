@@ -167,14 +167,16 @@ pub fn about_this_computer() -> About {
 }
 
 /// Where others might reach this computer. Containers and virtual machines
-/// have their own networks, which don't help.
-pub fn addresses() -> Vec<std::net::IpAddr> {
+/// have their own networks, which don't help. `usable` gets the name of each
+/// interface.
+pub fn addresses(usable: impl Fn(&str) -> bool) -> Vec<std::net::IpAddr> {
     let virtual_networks = ["docker", "br-", "veth", "virbr", "podman", "lxc", "vnet"];
     let mut found: Vec<_> = if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()
         .filter(|i| !i.is_loopback() && !i.is_link_local())
         .filter(|i| !virtual_networks.iter().any(|v| i.name.starts_with(v)))
+        .filter(|i| usable(&i.name))
         .map(|i| i.ip())
         .collect();
     found.sort_by_key(std::net::IpAddr::is_ipv6);

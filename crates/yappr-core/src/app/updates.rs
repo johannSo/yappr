@@ -7,6 +7,7 @@ use crate::{
     net::{
         identity::now,
         protocol::{Manage, Update, UpdateProblem},
+        reach,
     },
     paths::{Paths, write_private},
     update::{
@@ -215,7 +216,11 @@ impl Hub {
         self.view.phase != crate::view::Phase::Idle
             || self.dictation.phase() != crate::view::Phase::Idle
             || !self.jobs.is_empty()
+            || self.saving > 0
             || !self.view.retrying.is_empty()
+            || self.view.file.as_ref().is_some_and(|f| f.is_busy())
+            || self.clean_up.is_busy()
+            || self.plugins.is_busy()
             || self.worker.is_busy()
             || lock(&self.outside.server)
                 .as_ref()
@@ -413,8 +418,10 @@ impl Hub {
         }
         let step = Step::Failed(problem);
         if let Some(run) = &mut self.updating.run {
+            // One that is still to begin had no part in this, and gets its turn.
             if run.plan.version == *version
                 && let Some(this) = run.this()
+                && this.step != Step::Next
             {
                 this.step = step;
             }
@@ -439,6 +446,8 @@ impl Hub {
             || answering
             || !self.stops.is_empty()
             || self.moving_in.is_some()
+            // Its text is nowhere else, and nobody asked for the update.
+            || self.view.file.is_some()
             || self.last_use.elapsed() < updater.times.idle
         {
             return;
@@ -453,6 +462,11 @@ impl Hub {
     /// Someone clicked "Update" or "Retry". Says which version it will be, or
     /// why nothing happens.
     pub(super) fn update_everything(&mut self) -> Result<Version, &'static str> {
+        if self.updating.updater.is_none() && reach::in_container() {
+            return Err(
+                "Yappr doesn't update itself in a container; get the new image, and start a new container with the same volume",
+            );
+        }
         if self.updating.updater.is_none() {
             return Err("this Yappr doesn't update itself; use what you installed it with");
         }
