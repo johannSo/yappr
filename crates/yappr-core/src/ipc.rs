@@ -251,6 +251,10 @@ mod tests {
         let paths = temp.paths();
         private_dir(paths.socket().parent().unwrap()).unwrap();
         drop(UnixListener::bind(paths.socket()).unwrap());
+        // A program that another test starts right now has it for a moment too.
+        while UnixStream::connect(paths.socket()).is_ok() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         assert!(paths.socket().exists());
         assert_eq!(send(&paths, &Command::Status, |_| {}).unwrap(), None);
         assert!(Listener::bind(&paths).unwrap().is_some());
