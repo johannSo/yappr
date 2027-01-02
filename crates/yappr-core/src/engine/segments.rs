@@ -60,14 +60,17 @@ fn cut(speech: &[Span], pcm: &[f32], start: usize, latest: usize) -> usize {
     if let Some((from, to)) = pause {
         return from + (to - from) / 2;
     }
-    let window = samples(0.05);
+    quietest(pcm, earliest, latest, samples(0.05))
+}
+
+/// The middle of the quietest `window` samples in `earliest..latest`.
+pub fn quietest(pcm: &[f32], earliest: usize, latest: usize, window: usize) -> usize {
+    let energy = |at: usize| pcm[at..at + window].iter().map(|s| s * s).sum::<f32>();
     (earliest..latest.saturating_sub(window))
         .step_by(window / 2)
-        .min_by(|a, b| {
-            let energy = |at: usize| pcm[at..at + window].iter().map(|s| s * s).sum::<f32>();
-            energy(*a).total_cmp(&energy(*b))
-        })
-        .map_or(latest, |at| at + window / 2)
+        .map(|at| (at, energy(at)))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map_or(latest, |(at, _)| at + window / 2)
 }
 
 /// Joins the text of consecutive stretches. Chinese, Japanese and Thai don't

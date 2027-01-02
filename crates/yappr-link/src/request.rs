@@ -46,6 +46,8 @@ pub struct Request {
     /// May still be growing.
     pub recording: Arc<Recording>,
     pub languages: Vec<String>,
+    /// Nobody holds a key for it, so dictations go first.
+    pub can_wait: bool,
     pub cancel: CancelToken,
     /// Called exactly once.
     pub answer: Box<dyn FnOnce(Answer) + Send>,

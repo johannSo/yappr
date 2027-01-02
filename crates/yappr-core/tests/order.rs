@@ -34,7 +34,7 @@ use yappr_core::{
     paths::Paths,
     recorder::{Microphone, OnAudio, OnLost},
     settings::{self, Settings},
-    view::{Notice, Phase},
+    view::{FileStage, Notice, Phase},
     worker::{Answer, Engine, Job, Problem, fake::always},
 };
 
@@ -520,6 +520,41 @@ test!(the_next_one_gets_what_was_said_from_the_start, folder, {
     let length = mini.desk.asked.lock().unwrap()[0];
     assert!(length > 1.2, "only {length} s arrived");
     laptop.is_done(1);
+});
+
+test!(an_audio_file_goes_down_the_order_too, folder, {
+    let (mut desktop, mini, laptop) = three(folder, Model::Works);
+    let open = || {
+        let speech = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/speech/jfk.wav");
+        laptop.app.act(Do::CloseFile);
+        laptop.until("room for it", SOON, || {
+            laptop.app.view().file.is_none().then_some(())
+        });
+        laptop.app.act(Do::OpenFile(speech.into()));
+    };
+    let text = || {
+        laptop.until("the text", SOON, || {
+            match &laptop.app.view().file.as_ref()?.stage {
+                FileStage::Done { text, .. } => Some(text.to_string()),
+                _ => None,
+            }
+        })
+    };
+    open();
+    assert_eq!(text(), "desktop");
+    desktop.does(Does::Fails);
+    open();
+    assert_eq!(text(), "mini");
+    // One that goes away in the middle of it is replaced as well.
+    desktop.does(Does::GetsStuck);
+    open();
+    laptop.until("the recording", SOON, || {
+        (desktop.asked() == 3).then_some(())
+    });
+    desktop.turn_off();
+    assert_eq!(text(), "mini");
+    assert_eq!((desktop.asked(), mini.asked()), (3, 2));
+    laptop.is_done(0);
 });
 
 test!(whoever_goes_off_while_writing_is_replaced, folder, {

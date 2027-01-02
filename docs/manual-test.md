@@ -35,6 +35,12 @@ automatic tests.
 - [ ] Suspend the computer while speaking and wake it up. Nothing gets stuck, and
       what you said before is there.
 - [ ] Switch the theme on Omarchy. The window follows, the pill stays black.
+- [ ] Drag a voice message from WhatsApp out of the file manager onto the window.
+      "Drop it here" covers the window, and the text is right. "Copy" works.
+- [ ] The same with "Transcribe a file". The desktop's own window for choosing files
+      opens. Close it without choosing: nothing happens.
+- [ ] Dictate while a long file is on its way. The text comes about as fast as
+      usual, and the file goes on afterwards.
 - [ ] Log out and in with "Start when I log in" on. The key works at once.
 - [ ] With Handy and one of its models on the computer, let the setup bring them.
       The model works, the microphone is the same, and Handy still starts.

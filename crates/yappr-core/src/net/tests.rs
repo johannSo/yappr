@@ -167,11 +167,20 @@ impl Laptop {
     }
 
     fn dictate(&self, recording: &Arc<Recording>) -> (mpsc::Receiver<Answer>, CancelToken) {
+        self.ask(recording, false)
+    }
+
+    fn ask(
+        &self,
+        recording: &Arc<Recording>,
+        can_wait: bool,
+    ) -> (mpsc::Receiver<Answer>, CancelToken) {
         let (tx, rx) = mpsc::channel();
         let cancel = CancelToken::new();
         self.remote.transcribe(Request {
             recording: recording.clone(),
             languages: vec!["en".into()],
+            can_wait,
             cancel: cancel.clone(),
             answer: Box::new(move |a| tx.send(a).unwrap()),
         });
@@ -528,6 +537,28 @@ fn two_laptops_at_once_each_get_their_own_answer() {
     assert_eq!(b.recv_timeout(SOON).unwrap(), Ok(None));
     assert_eq!(c.recv_timeout(SOON).unwrap(), hi());
     assert_eq!(desktop.server().connected().len(), 2);
+}
+
+#[test]
+fn a_file_from_one_laptop_waits_for_a_dictation_from_another() {
+    let (desktop, first) = together("hi", 600);
+    let second = Laptop::new(&desktop, desktop.pair(desktop.port).unwrap());
+    second.wait_for(Link::Connected);
+    let (file, _) = first.ask(&Recording::complete(speech()), true);
+    let transcribed = || {
+        let log = desktop.log.lock().unwrap();
+        log.iter().filter(|l| *l == "transcribe m").count()
+    };
+    let started = Instant::now();
+    while transcribed() == 0 {
+        assert!(started.elapsed() < SOON);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let (dictation, _) = second.dictate(&Recording::complete(speech()));
+    assert_eq!(dictation.recv_timeout(SOON).unwrap(), hi());
+    assert!(file.try_recv().is_err());
+    assert_eq!(file.recv_timeout(SOON).unwrap(), hi());
+    assert_eq!(transcribed(), 3, "the file began twice");
 }
 
 #[test]

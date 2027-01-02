@@ -1,7 +1,8 @@
 //! Going down the list of computers until one of them has the text.
 //!
 //! The rules are in [`yappr_link::order`], since the phone has the same ones.
-//! This is about dictations and about trying again from the history.
+//! This is about dictations, about trying again from the history and about
+//! audio files.
 
 use super::*;
 use crate::order::{Able, Round, Who};
@@ -41,16 +42,18 @@ impl Hub {
         self.note(Notice::Using(name), None);
     }
 
-    fn ask(
+    pub(super) fn ask(
         &self,
         round: &Round,
         recording: &Arc<Recording>,
+        can_wait: bool,
         event: impl FnOnce(CancelToken, Answer) -> Event + Send + 'static,
     ) {
         let (events, token) = (self.events.clone(), round.token().clone());
         let request = Request {
             recording: recording.clone(),
             languages: self.view.settings.listen_for(),
+            can_wait,
             cancel: token.clone(),
             answer: Box::new(move |answer| {
                 let _ = events.send(event(token, answer));
@@ -66,13 +69,13 @@ impl Hub {
     }
 
     pub(super) fn request(&self, id: Id, job: &Current) {
-        self.ask(&job.round, &job.recording, move |token, answer| {
+        self.ask(&job.round, &job.recording, false, move |token, answer| {
             Event::Answered { id, token, answer }
         });
     }
 
     /// Notes why the current one has no text, and says who is next.
-    fn after(&self, round: &mut Round, problem: &Problem) -> Option<Who> {
+    pub(super) fn after(&self, round: &mut Round, problem: &Problem) -> Option<Who> {
         let name = self.view.name(round.who());
         round.failed(problem, &name);
         round.next(&self.view.order(), |w| self.view.able(w))
@@ -170,6 +173,18 @@ impl Hub {
         let entries: Vec<_> = entries
             .map(|(entry, a)| (*entry, a.round.token().clone()))
             .collect();
+        // A piece of a file may have to wait for dictations over there, so that
+        // it takes long means nothing.
+        let file = self.opened.as_ref().and_then(|o| {
+            let round = o
+                .round
+                .as_ref()
+                .filter(|r| is_late(r, None, &o.recording))?;
+            Some((o.id, round.token().clone()))
+        });
+        if let Some((id, token)) = file {
+            self.file_answered(id, &token, Err(Problem::Unreachable));
+        }
         for (id, token) in dictations {
             self.answered(id, &token, Err(Problem::Unreachable));
         }
@@ -209,13 +224,16 @@ impl Hub {
     }
 
     fn request_again(&self, entry: i64, again: &Again) {
-        self.ask(&again.round, &again.recording, move |token, answer| {
-            Event::Retried {
+        self.ask(
+            &again.round,
+            &again.recording,
+            false,
+            move |token, answer| Event::Retried {
                 entry,
                 token,
                 answer,
-            }
-        });
+            },
+        );
     }
 
     pub(super) fn retried(&mut self, entry: i64, token: &CancelToken, answer: Answer) {

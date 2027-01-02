@@ -4,6 +4,7 @@ use super::{
     Live,
     dot_view::{Display, SmallDisplay},
     dots::{Scene, Small},
+    file::drop_here,
     history::HistoryPage,
     inserting::Inserting,
     menu::{Dialog, Item, Menu, Next, Place, Previous, Toast},
@@ -34,6 +35,7 @@ use yappr_core::{
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
     Dictation,
+    File,
     History,
     Vocabulary,
     Models,
@@ -47,6 +49,7 @@ pub enum Page {
 impl Page {
     fn parent(self) -> Self {
         match self {
+            Self::File => Self::Dictation,
             Self::Shortcuts | Self::About => Self::Settings,
             Self::Licences => Self::About,
             page => page,
@@ -97,6 +100,7 @@ pub struct Main {
     pub picker: Option<Picker>,
     pub toast: Option<Toast>,
     pub big: Entity<Display>,
+    pub writing: Entity<Display>,
     pub link: Entity<Display>,
     pub failed: Entity<Display>,
     pub meter: Entity<SmallDisplay>,
@@ -177,6 +181,7 @@ impl Main {
         .detach();
         let setup = (!view.settings.setup_done).then(|| Setup::new(&view, window, cx));
         let page = std::env::var("YAPPR_TEST_PAGE").map_or(Page::Dictation, |p| match p.as_str() {
+            "file" => Page::File,
             "history" => Page::History,
             "vocabulary" => Page::Vocabulary,
             "models" => Page::Models,
@@ -212,6 +217,7 @@ impl Main {
         .detach();
         let mut this = Self {
             big: cx.new(|cx| Display::new(Scene::Idle, 16., levels.clone(), cx)),
+            writing: cx.new(|cx| Display::new(Scene::Writing, 16., levels.clone(), cx)),
             link: cx.new(|cx| Display::new(Scene::Link, 6.65, levels.clone(), cx)),
             failed: cx.new(|cx| Display::new(Scene::Failed, 7., levels.clone(), cx)),
             meter: cx.new(|cx| SmallDisplay::new(Small::Voice, false, 5., levels, cx)),
@@ -271,6 +277,7 @@ impl Main {
         self.link.update(cx, |link, cx| {
             link.show(if up { Scene::Link } else { Scene::Failed }, cx)
         });
+        self.file_changed(before.file.as_ref(), cx);
         self.refresh_update_bubble();
         self.setup_changed(before, window, cx);
     }
@@ -539,7 +546,7 @@ impl Main {
 
     /// The title of a page. On pages below another one its first part leads
     /// back.
-    pub fn title(&self, words: &'static str, t: &Theme, cx: &mut Context<Self>) -> Div {
+    pub fn title(&self, words: impl Into<SharedString>, t: &Theme, cx: &mut Context<Self>) -> Div {
         let bar = div()
             .flex()
             .flex_none()
@@ -552,10 +559,10 @@ impl Main {
         let bar = if parent == self.page {
             bar
         } else {
-            let name = if parent == Page::Settings {
-                "Settings"
-            } else {
-                "About"
+            let name = match parent {
+                Page::Dictation => "Dictation",
+                Page::Settings => "Settings",
+                _ => "About",
             };
             let over = t.ink;
             bar.child(
@@ -569,8 +576,13 @@ impl Main {
             )
             .child(icon(Icon::Forward, 24.).text_color(t.ink_3))
         };
-        bar.child(parts::heading(words, 26.).text_color(t.ink))
-            .child(div().flex_1())
+        bar.child(
+            parts::heading(words, 26.)
+                .min_w_0()
+                .truncate()
+                .text_color(t.ink),
+        )
+        .child(div().flex_1())
     }
 
     /// A page that scrolls when it's longer than the window.
@@ -601,6 +613,7 @@ impl Render for Main {
         } else {
             let page = match self.page {
                 Page::Dictation => self.render_dictation(&t, cx),
+                Page::File => self.render_file(&t, cx),
                 Page::History => self.render_history(&t, cx),
                 Page::Vocabulary => self.render_vocabulary(&t, cx),
                 Page::Models => self.render_models(&t, cx),
@@ -653,6 +666,12 @@ impl Render for Main {
             .font_weight(FontWeight::SEMIBOLD)
             .text_size(px(15.))
             .child(content)
+            .when(self.setup.is_none(), |s| {
+                s.on_drop(cx.listener(|this, files: &ExternalPaths, _, cx| {
+                    this.open_files(files.paths(), cx)
+                }))
+                .child(drop_here(&t))
+            })
             .children(self.render_menu(window, cx))
             .children(self.render_dialog(cx))
             .children(self.render_picker(window, cx))

@@ -218,6 +218,7 @@ impl Hub {
             || !self.jobs.is_empty()
             || self.saving > 0
             || !self.view.retrying.is_empty()
+            || self.view.file.as_ref().is_some_and(|f| f.is_busy())
             || self.worker.is_busy()
             || lock(&self.outside.server)
                 .as_ref()
@@ -441,6 +442,8 @@ impl Hub {
             || answering
             || !self.stops.is_empty()
             || self.moving_in.is_some()
+            // Its text is nowhere else, and nobody asked for the update.
+            || self.view.file.is_some()
             || self.last_use.elapsed() < updater.times.idle
         {
             return;

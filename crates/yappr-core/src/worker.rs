@@ -63,6 +63,9 @@ impl From<EngineError> for Problem {
 pub struct Job {
     pub pcm: Arc<Vec<f32>>,
     pub languages: Vec<String>,
+    /// Part of an audio file. Every dictation goes first, even if this has
+    /// already begun.
+    pub can_wait: bool,
     pub cancel: CancelToken,
     pub answer: Box<dyn FnOnce(Answer) + Send>,
 }
@@ -141,6 +144,8 @@ struct Running {
 #[derive(Default)]
 struct State {
     jobs: VecDeque<Job>,
+    /// Those that can wait.
+    later: VecDeque<Job>,
     /// The model to use for everything.
     model: Option<String>,
     prepare: bool,
@@ -152,6 +157,8 @@ struct State {
     running: Option<Running>,
     /// Running right now, if it can be put off.
     measuring: Option<CancelToken>,
+    /// The same for a job that can wait.
+    putting_off: Option<CancelToken>,
     /// How many engines got stuck. The thread of an earlier one has nothing
     /// more to say, should it ever come back.
     stuck: usize,
@@ -169,6 +176,34 @@ impl State {
     fn begin(&mut self, length: Duration, waiting: Option<(OnAnswer, CancelToken)>) {
         let until = Instant::now() + self.patience + length * TIMES_LONGER;
         self.running = Some(Running { until, waiting });
+    }
+
+    /// The engine does this next.
+    fn take_on(&mut self, job: Job) -> Speech {
+        let length = Duration::from_secs_f64(crate::audio::seconds(job.pcm.len()));
+        self.begin(length, Some((job.answer, job.cancel.clone())));
+        let cancel = if job.can_wait {
+            let put_off = CancelToken::new();
+            let stop = put_off.clone();
+            job.cancel.when_cancelled(move || stop.cancel());
+            self.putting_off = Some(put_off.clone());
+            put_off
+        } else {
+            job.cancel
+        };
+        Speech {
+            pcm: job.pcm,
+            languages: job.languages,
+            can_wait: job.can_wait,
+            cancel,
+        }
+    }
+
+    /// Someone is speaking or wants their text. A file goes on after that.
+    fn put_off_file(&self) {
+        if let Some(file) = &self.putting_off {
+            file.cancel();
+        }
     }
 }
 
@@ -226,16 +261,23 @@ impl Worker {
 
     fn queue(&self, job: Job, most: usize) {
         let mut state = self.0.lock();
+        // Files are never in the way of a dictation, not even in this line.
+        let before = state.jobs.len() + if job.can_wait { state.later.len() } else { 0 };
         let problem = if state.model.is_none() {
             Problem::NoModel
-        } else if state.jobs.len() >= most {
+        } else if before >= most {
             Problem::Busy
         } else {
             if let Some(measuring) = &state.measuring {
                 measuring.cancel();
             }
-            state.interrupt_live();
-            state.jobs.push_back(job);
+            if job.can_wait {
+                state.later.push_back(job);
+            } else {
+                state.put_off_file();
+                state.interrupt_live();
+                state.jobs.push_back(job);
+            }
             drop(state);
             self.0.wake.notify_all();
             return;
@@ -265,6 +307,7 @@ impl Worker {
             }
             if s.model.is_none() {
                 left = std::mem::take(&mut s.jobs);
+                left.append(&mut s.later);
             }
         });
         if let Some(tell) = live {
@@ -302,7 +345,7 @@ impl Worker {
     pub fn is_busy(&self) -> bool {
         let state = self.0.lock();
         let working = state.running.as_ref().is_some_and(|r| r.waiting.is_some());
-        working || !state.jobs.is_empty()
+        working || !state.jobs.is_empty() || !state.later.is_empty()
     }
 
     pub fn quit(&self) {
@@ -321,6 +364,7 @@ impl Transcriber for Worker {
             worker.submit(Job {
                 pcm,
                 languages: request.languages,
+                can_wait: request.can_wait,
                 cancel: request.cancel,
                 answer: request.answer,
             });
@@ -332,6 +376,8 @@ impl Transcriber for Worker {
 struct Speech {
     pcm: Arc<Vec<f32>>,
     languages: Vec<String>,
+    can_wait: bool,
+    /// Of its own if it can be put off.
     cancel: CancelToken,
 }
 
@@ -351,6 +397,7 @@ fn next(shared: &Shared, number: usize, loaded: bool) -> Task {
     }
     state.running = None;
     state.measuring = None;
+    state.putting_off = None;
     let since = Instant::now();
     let task = loop {
         if state.quit {
@@ -362,14 +409,7 @@ fn next(shared: &Shared, number: usize, loaded: bool) -> Task {
         if let Some(model) = state.model.clone() {
             if let Some(job) = state.jobs.pop_front() {
                 state.prepare = false;
-                let length = Duration::from_secs_f64(crate::audio::seconds(job.pcm.len()));
-                state.begin(length, Some((job.answer, job.cancel.clone())));
-                let speech = Speech {
-                    pcm: job.pcm,
-                    languages: job.languages,
-                    cancel: job.cancel,
-                };
-                break Task::Job(speech, model);
+                break Task::Job(state.take_on(job), model);
             }
             if std::mem::take(&mut state.prepare) {
                 break Task::Load(model);
@@ -390,6 +430,9 @@ fn next(shared: &Shared, number: usize, loaded: bool) -> Task {
                     }
                 }
                 continue;
+            }
+            if let Some(job) = state.later.pop_front() {
+                break Task::Job(state.take_on(job), model);
             }
         }
         if let Some(model) = state.measure.pop_front() {
@@ -459,6 +502,7 @@ fn watch(shared: &Arc<Shared>, mut engines: Engines) {
                 let number = state.stuck;
                 let running = state.running.take();
                 state.measuring = None;
+                state.putting_off = None;
                 let live = state.stuck_live();
                 drop(state);
                 log::error!("the engine is stuck; starting another one");
@@ -515,18 +559,35 @@ fn run(shared: &Shared, mut engine: Box<dyn Engine>, number: usize) {
                     })
                 };
                 loaded = true;
-                let waiting = {
-                    let mut state = shared.lock();
-                    if state.stuck != number {
-                        // It was given up, and someone else has the word now.
-                        return;
-                    }
-                    let running = state.running.as_mut();
-                    running.and_then(|r| r.waiting.take())
-                };
-                if let Some((tell, _)) = waiting {
-                    tell(answer);
+                let mut state = shared.lock();
+                if state.stuck != number {
+                    // It was given up, and someone else has the word now.
+                    return;
                 }
+                let running = state.running.as_mut();
+                let Some((tell, cancel)) = running.and_then(|r| r.waiting.take()) else {
+                    continue;
+                };
+                let stopped = answer == Err(Problem::Cancelled);
+                let put_off = job.can_wait && stopped && !cancel.is_cancelled();
+                if put_off && state.model.is_some() {
+                    // Someone dictates. It gets another try right after that.
+                    state.later.push_front(Job {
+                        pcm: job.pcm,
+                        languages: job.languages,
+                        can_wait: true,
+                        cancel,
+                        answer: tell,
+                    });
+                    continue;
+                }
+                drop(state);
+                // Without a model nobody would ever come for it.
+                tell(if put_off {
+                    Err(Problem::NoModel)
+                } else {
+                    answer
+                });
             }
             Task::Load(model) => match guarded(&mut engine, |e| e.load(&model)) {
                 Ok(()) => loaded = true,
@@ -665,6 +726,7 @@ pub mod fake {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::recording::Recording;
     use std::sync::mpsc;
 
     type Log = Arc<Mutex<Vec<String>>>;
@@ -684,6 +746,7 @@ mod tests {
         let job = Job {
             pcm: Arc::new(vec![0.1; 1600]),
             languages: vec!["en".into()],
+            can_wait: false,
             cancel: cancel.clone(),
             answer: Box::new(move |a| tx.send((n, a)).unwrap()),
         };
@@ -835,6 +898,88 @@ mod tests {
         answers.sort_by_key(|(n, _)| *n);
         assert_eq!(answers[0].1, Ok(Some("hi".into())));
         assert_eq!(answers[1].1, Err(Problem::NoModel));
+    }
+
+    #[test]
+    fn a_dictation_goes_before_a_file_that_has_already_begun() {
+        let (worker, log) = start("hi", 300, Some("m"), 60_000);
+        let (tx, rx) = mpsc::channel();
+        for n in [1, 2] {
+            let (piece, _) = job(&tx, n);
+            worker.submit(Job {
+                can_wait: true,
+                ..piece
+            });
+        }
+        wait_for(&log, "transcribe m");
+        worker.submit(job(&tx, 3).0);
+        let answers: Vec<_> = rx.iter().take(3).collect();
+        let hi = Ok(Some("hi".to_owned()));
+        assert_eq!(answers, [(3, hi.clone()), (1, hi.clone()), (2, hi)]);
+        // The first piece began twice.
+        assert_eq!(log.lock().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn live_text_goes_before_a_file_as_well() {
+        let (worker, log) = start("hi there", 5_000, Some("m"), 60_000);
+        let (tx, _rx) = mpsc::channel();
+        let (piece, _) = job(&tx, 1);
+        worker.submit(Job {
+            can_wait: true,
+            ..piece
+        });
+        wait_for(&log, "transcribe m");
+        let recording = Recording::new();
+        let (told, words) = mpsc::channel();
+        worker.follow(Follow {
+            recording: recording.clone(),
+            languages: Vec::new(),
+            cancel: CancelToken::new(),
+            tell: Arc::new(move |words| told.send(words).unwrap()),
+        });
+        recording.push(&vec![0.1; 16_000]);
+        let words = words.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(words.is_some());
+        assert!(worker.is_busy(), "the file still waits");
+        recording.finish();
+        let started = Instant::now();
+        while *log.lock().unwrap() != ["transcribe m", "follow m", "transcribe m"] {
+            assert!(started.elapsed() < Duration::from_secs(5), "{log:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_cancelled_file_is_not_begun_again() {
+        let (worker, log) = start("hi", 5_000, Some("m"), 60_000);
+        let (tx, rx) = mpsc::channel();
+        let (piece, cancel) = job(&tx, 1);
+        worker.submit(Job {
+            can_wait: true,
+            ..piece
+        });
+        wait_for(&log, "transcribe m");
+        cancel.cancel();
+        assert_eq!(rx.recv().unwrap(), (1, Err(Problem::Cancelled)));
+        assert_eq!(log.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn without_a_model_a_waiting_file_is_not_forgotten() {
+        let (worker, log) = start("hi", 300, Some("m"), 60_000);
+        let (tx, rx) = mpsc::channel();
+        worker.submit(job(&tx, 1).0);
+        wait_for(&log, "transcribe m");
+        let (piece, _) = job(&tx, 2);
+        worker.submit(Job {
+            can_wait: true,
+            ..piece
+        });
+        worker.use_model(None);
+        assert_eq!(rx.recv().unwrap(), (2, Err(Problem::NoModel)));
+        assert_eq!(rx.recv().unwrap().0, 1);
+        assert!(!worker.is_busy());
     }
 
     #[test]

@@ -76,11 +76,24 @@ impl Main {
             });
         let bar = div()
             .flex_none()
+            .flex()
+            // The button goes below in a narrow window.
+            .flex_wrap()
+            .items_center()
+            .gap_x(px(20.))
+            .gap_y(px(16.))
             .pt(px(24.))
             .pb(px(19.))
-            .px(px(20.))
-            .child(heading(title, 36.).text_color(t.ink))
-            .child(text(below, 15.).text_color(t.ink_2).mt(px(6.)));
+            .pl(px(20.))
+            .pr(px(6.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(300.))
+                    .child(heading(title, 36.).text_color(t.ink))
+                    .child(text(below, 15.).text_color(t.ink_2).mt(px(6.))),
+            )
+            .child(self.file_button(t, cx));
         self.scrolling(bar, body)
     }
 

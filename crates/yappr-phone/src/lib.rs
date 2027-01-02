@@ -661,6 +661,7 @@ impl Phone {
             let request = Request {
                 recording: job.recording.clone(),
                 languages,
+                can_wait: false,
                 cancel: token.clone(),
                 answer: Box::new(move |answer| phone.answered(id, &token, answer)),
             };

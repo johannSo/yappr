@@ -14,7 +14,7 @@ use crate::{
     settings::{Press, Settings},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 use yappr_link::order::{self, Able, Who};
 
 /// A short line in the overlay.
@@ -33,6 +33,46 @@ pub enum Notice {
     /// It's there because the user wants it there.
     OnClipboard,
     Microphone,
+}
+
+/// An audio file that someone dropped onto the window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct File {
+    /// Tells it apart from the one before, which may have the same name.
+    pub id: u64,
+    pub name: String,
+    pub stage: FileStage,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileStage {
+    Reading,
+    Transcribing {
+        percent: u32,
+    },
+    Done {
+        text: Arc<str>,
+        /// Some of the file couldn't be read.
+        damaged: bool,
+    },
+    Failed {
+        reason: String,
+        /// A second sentence about it.
+        more: &'static str,
+        /// It's worth another try.
+        again: bool,
+        /// What was understood before that.
+        text: Option<Arc<str>>,
+    },
+}
+
+impl File {
+    pub fn is_busy(&self) -> bool {
+        matches!(
+            self.stage,
+            FileStage::Reading | FileStage::Transcribing { .. }
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -151,6 +191,7 @@ pub struct View {
     pub history: u64,
     /// Entries being transcribed again.
     pub retrying: HashSet<i64>,
+    pub file: Option<File>,
     pub keys: Keys,
     /// Counts up when someone asks for the window.
     pub show: u64,

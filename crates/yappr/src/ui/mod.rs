@@ -4,6 +4,7 @@
 mod computers;
 mod dictation;
 mod dot_view;
+mod file;
 mod gnome;
 mod grades;
 mod handy;

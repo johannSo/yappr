@@ -191,15 +191,16 @@ impl Engine for LocalEngine {
             self.load_model(model)?;
             result = self.run(model, pcm, &plan, cancel);
         }
-        if result.is_err() {
-            // A model that failed may be in an odd state.
-            self.loaded = None;
-        } else {
-            log::info!(
+        match &result {
+            Ok(_) => log::info!(
                 "transcribed {:.1} s of audio in {:.2} s",
                 audio::seconds(pcm.len()),
                 started.elapsed().as_secs_f64()
-            );
+            ),
+            // The model is fine, and whoever is next wants it right away.
+            Err(EngineError::Cancelled) => {}
+            // A model that failed may be in an odd state.
+            Err(_) => self.loaded = None,
         }
         result
     }

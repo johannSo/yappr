@@ -26,6 +26,7 @@ layer-shell and virtual-keyboard support, such as Sway, should work too. So does
 - [Getting text into apps](#getting-text-into-apps)
 - [Choosing a model](#choosing-a-model)
 - [Names and jargon](#names-and-jargon)
+- [Audio files](#audio-files)
 - [Using a second computer](#using-a-second-computer)
 - [Using your phone](#using-your-phone)
 - [As a server in a container](#as-a-server-in-a-container)
@@ -286,6 +287,25 @@ On the Vocabulary page, add the words Yappr should get right.
   the list, "hyperland" comes out right. A paired phone gets them too.
 - **Replacements** change exactly what you enter, such as "k8" to "k8s". Use them
   for short words, and for whatever comes out wrong the same way every time.
+
+## Audio files
+
+Drop a file onto the window, such as a voice message from WhatsApp, or click
+"Transcribe a file" on the Dictation page. When it's done, "Copy" takes the text.
+You can cancel, and dictate meanwhile: that always goes first.
+
+WAV, MP3, M4A, AAC, FLAC and OGG work, the last with Opus or Vorbis inside, and
+so does the sound of an MP4 video. A file can be two hours long at most. If another
+computer does the work for this one, it does this too.
+
+The text isn't typed anywhere and doesn't go into your History, because it's
+usually what someone else said. It's gone when you close it. The file is only read.
+
+In a terminal, and without a limit to the length:
+
+```bash
+yappr transcribe message.ogg
+```
 
 ## Using a second computer
 
@@ -582,7 +602,7 @@ yappr toggle             start or stop
 yappr cancel             throw the recording away
 yappr status             what Yappr is doing
   --shared               whether others can use this computer right now
-yappr transcribe FILE    print what is said in a WAV file
+yappr transcribe FILE    print what is said in an audio file
   --model ID             with this model
 yappr models             the installed models
   list [--all]           the installed models, or every one there is

@@ -52,30 +52,95 @@ fn decode_wav<R: std::io::Read>(mut reader: hound::WavReader<R>) -> Result<Vec<f
 /// Windowed-sinc resampling, for files only. Live audio is resampled by the
 /// recorder.
 pub fn resample(input: &[f32], from: u32, to: u32) -> Vec<f32> {
-    if from == to || input.is_empty() {
-        return input.to_vec();
+    let mut resampler = Resampler::new(from, to);
+    let mut out = resampler.push(input);
+    out.extend(resampler.finish());
+    out
+}
+
+/// The same for audio that comes bit by bit.
+pub struct Resampler {
+    /// This many steps out for every `from` steps in, without a common factor.
+    from: usize,
+    to: usize,
+    /// How far to look in both directions.
+    reach: usize,
+    /// What each sample counts, for every place an output can have between two
+    /// inputs. Working it out anew each time would take most of the time.
+    weights: Vec<f32>,
+    waiting: Vec<f32>,
+    /// Where the next output is, in `to`ths of an input after `waiting[reach]`.
+    at: usize,
+}
+
+impl Resampler {
+    pub fn new(from: u32, to: u32) -> Self {
+        const HALF_WIDTH: f64 = 16.0;
+        let common = greatest_common_divisor(from, to).max(1);
+        let cutoff = (f64::from(to) / f64::from(from)).min(1.0);
+        let half = HALF_WIDTH / cutoff;
+        let reach = if from == to { 0 } else { half.ceil() as usize };
+        let (from, to) = ((from / common) as usize, (to / common) as usize);
+        let mut weights = Vec::new();
+        for step in (0..to).filter(|_| reach > 0) {
+            let weigh = |i: usize| {
+                let x = i as f64 - reach as f64 - step as f64 / to as f64;
+                if x.abs() > half {
+                    return 0.0;
+                }
+                let window = 0.5 + 0.5 * (std::f64::consts::PI * x / half).cos();
+                sinc(x * cutoff) * window
+            };
+            let all: Vec<f64> = (0..=2 * reach + 1).map(weigh).collect();
+            let sum: f64 = all.iter().sum();
+            weights.extend(all.iter().map(|w| (w / sum) as f32));
+        }
+        Self {
+            from,
+            to,
+            reach,
+            weights,
+            waiting: vec![0.0; reach],
+            at: 0,
+        }
     }
-    const HALF_WIDTH: f64 = 16.0;
-    let ratio = f64::from(to) / f64::from(from);
-    let cutoff = ratio.min(1.0);
-    let reach = HALF_WIDTH / cutoff;
-    let length = (input.len() as f64 * ratio).floor() as usize;
-    (0..length)
-        .map(|n| {
-            let centre = n as f64 / ratio;
-            let first = (centre - reach).ceil().max(0.0) as usize;
-            let last = ((centre + reach).floor() as usize).min(input.len() - 1);
-            let (mut sum, mut weight) = (0.0, 0.0);
-            for (i, sample) in input.iter().enumerate().take(last + 1).skip(first) {
-                let x = i as f64 - centre;
-                let window = 0.5 + 0.5 * (std::f64::consts::PI * x / reach).cos();
-                let w = sinc(x * cutoff) * window;
-                sum += w * f64::from(*sample);
-                weight += w;
-            }
-            (sum / weight) as f32
-        })
-        .collect()
+
+    /// Everything that can be said by now.
+    pub fn push(&mut self, input: &[f32]) -> Vec<f32> {
+        if self.reach == 0 {
+            return input.to_vec();
+        }
+        self.waiting.extend_from_slice(input);
+        let width = 2 * self.reach + 2;
+        let mut out = Vec::with_capacity(input.len() * self.to / self.from + 1);
+        loop {
+            let (first, step) = (self.at / self.to, self.at % self.to);
+            let Some(near) = self.waiting.get(first..first + width) else {
+                break;
+            };
+            let weights = &self.weights[step * width..(step + 1) * width];
+            out.push(near.iter().zip(weights).map(|(s, w)| s * w).sum());
+            self.at += self.from;
+        }
+        let done = (self.at / self.to).min(self.waiting.len());
+        self.waiting.drain(..done);
+        self.at -= done * self.to;
+        out
+    }
+
+    /// The end, where nothing follows any more.
+    pub fn finish(&mut self) -> Vec<f32> {
+        // Just enough silence to look ahead from the very last sample.
+        self.push(&vec![0.0; self.reach + usize::from(self.reach > 0)])
+    }
+}
+
+fn greatest_common_divisor(a: u32, b: u32) -> u32 {
+    if b == 0 {
+        a
+    } else {
+        greatest_common_divisor(b, a % b)
+    }
 }
 
 fn sinc(x: f64) -> f64 {
@@ -127,6 +192,22 @@ mod tests {
         for (n, s) in out.iter().enumerate().skip(100).take(15_000) {
             let want = (2.0 * std::f32::consts::PI * 440.0 * n as f32 / 16_000.0).sin();
             assert!((s - want).abs() < 0.02, "sample {n}: {s} instead of {want}");
+        }
+    }
+
+    #[test]
+    fn resampling_bit_by_bit_is_the_same_as_all_at_once() {
+        for from in [8_000, 11_025, 22_050, 44_100, 48_000, 96_000] {
+            let input: Vec<f32> = (0..from).map(|n| (n as f32 / 9.0).sin() * 0.5).collect();
+            let whole = resample(&input, from, 16_000);
+            assert!(whole.len().abs_diff(16_000) <= 1, "{from}: {}", whole.len());
+            let mut resampler = Resampler::new(from, 16_000);
+            let mut parts = Vec::new();
+            for part in input.chunks(777) {
+                parts.extend(resampler.push(part));
+            }
+            parts.extend(resampler.finish());
+            assert_eq!(parts, whole, "{from}");
         }
     }
 

@@ -317,6 +317,7 @@ mod tests {
             sharing_problem: None,
             history: 0,
             retrying: Default::default(),
+            file: None,
             keys: Default::default(),
             show: 0,
             tried: None,

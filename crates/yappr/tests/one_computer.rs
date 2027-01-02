@@ -313,6 +313,33 @@ fn a_real_model_understands_real_speech() {
         text.contains("ask what you can do for your country"),
         "{text}"
     );
+    for name in [
+        "whatsapp.ogg",
+        "vorbis.ogg",
+        "speech.mp3",
+        "speech.m4a",
+        "lossless.m4a",
+        "speech.aac",
+        "speech.flac",
+        "speech.wav",
+    ] {
+        let file = common::voice_file(name).display().to_string();
+        let text = c.run(&["transcribe", &file, "--model", common::MODEL]);
+        // One of them sounds like a telephone, and this model is tiny.
+        assert!(text.contains("fellow America"), "{name}: {text}");
+    }
+}
+
+#[test]
+fn a_file_that_cant_be_transcribed_says_why() {
+    let c = Computer::new("laptop").with_model();
+    for (file, why) in [
+        (env!("CARGO_MANIFEST_PATH"), "can’t read this kind of file"),
+        ("/nowhere/voice.ogg", "can’t be opened"),
+    ] {
+        let said = c.refuse(&["transcribe", file]);
+        assert!(said.contains(file) && said.contains(why), "{said}");
+    }
 }
 
 #[test]

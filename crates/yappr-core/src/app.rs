@@ -1,12 +1,14 @@
 //! The process in the background. One thread owns every decision; slow work
 //! happens on others, which report back through the same queue.
 
+mod files;
 mod gnome;
 mod handy;
 mod order;
 mod updates;
 
 use crate::{
+    audio_file::{Contents, Unusable},
     catalog::{LanguagePlan, catalog},
     clock::ago,
     dictation::{Action, Id, Input, Machine as Dictation, SHORTEST},
@@ -47,6 +49,7 @@ use semver::Version;
 use std::{
     collections::{HashMap, HashSet},
     panic::{AssertUnwindSafe, catch_unwind},
+    path::PathBuf,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak,
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
@@ -125,6 +128,12 @@ pub enum Do {
     RetryAndInsert {
         entry: i64,
     },
+    /// Transcribes an audio file for the window, unless one is on its way.
+    OpenFile(PathBuf),
+    /// Goes on with it after a problem.
+    TryFileAgain,
+    /// Stops it, or forgets its text.
+    CloseFile,
     /// Listens without recording, for the moving dots.
     Listen(bool),
     /// Keeps the text in the window instead of typing it.
@@ -179,6 +188,15 @@ enum Event {
     },
     Retried {
         entry: i64,
+        token: CancelToken,
+        answer: Answer,
+    },
+    FileRead {
+        id: u64,
+        result: Result<Contents, Unusable>,
+    },
+    FileAnswered {
+        id: u64,
         token: CancelToken,
         answer: Answer,
     },
@@ -335,6 +353,7 @@ impl App {
             sharing_problem: None,
             history: 0,
             retrying: HashSet::new(),
+            file: None,
             keys: Keys::default(),
             show: 0,
             tried: None,
@@ -366,6 +385,8 @@ impl App {
             jobs: HashMap::new(),
             again: None,
             agains: HashMap::new(),
+            opened: None,
+            files: 0,
             keeper,
             saving: 0,
             microphone,
@@ -678,6 +699,9 @@ struct Hub {
     again: Option<i64>,
     /// Entries of the history that are being transcribed again.
     agains: HashMap<i64, Again>,
+    opened: Option<files::Opened>,
+    /// Counts them.
+    files: u64,
     keeper: Sender<Order>,
     /// How many dictations are being written to the history.
     saving: usize,
@@ -782,6 +806,7 @@ impl Hub {
                 Err(RecvTimeoutError::Disconnected) => break,
             }
             self.deadlines();
+            self.go_on_with_file();
             self.publish();
         }
         self.worker.quit();
@@ -903,6 +928,8 @@ impl Hub {
                 token,
                 answer,
             } => self.retried(entry, &token, answer),
+            Event::FileRead { id, result } => self.file_read(id, result),
+            Event::FileAnswered { id, token, answer } => self.file_answered(id, &token, answer),
             Event::Progress { model, have } => self.progress(&model, have),
             Event::Downloaded { model, result } => self.downloaded(&model, result),
             Event::Machine(machine) => self.view.machine = Some(machine),
@@ -969,6 +996,9 @@ impl Hub {
                 self.again = Some(entry);
                 self.input(Input::Again);
             }
+            Do::OpenFile(path) => self.open_file(path),
+            Do::TryFileAgain => self.try_file_again(),
+            Do::CloseFile => self.close_file(),
             Do::Listen(on) => {
                 if self.listening != on {
                     self.listening = on;
@@ -1030,6 +1060,7 @@ impl Hub {
             j.spoken.cancel();
         });
         self.agains.values().for_each(Again::cancel);
+        self.opened = None;
         self.stops.values().for_each(Stop::stop);
         self.stop_taking_over();
         // Nothing can be done about it once the program is gone.

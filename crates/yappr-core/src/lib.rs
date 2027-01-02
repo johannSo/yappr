@@ -1,6 +1,7 @@
 //! Everything in Yappr that has no user interface.
 
 pub mod app;
+pub mod audio_file;
 pub mod catalog;
 pub mod clock;
 pub mod combination;

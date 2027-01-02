@@ -712,6 +712,7 @@ async fn flush(socket: &mut Socket, pending: &mut [Pending]) -> anyhow::Result<(
             let start = ToServer::Start {
                 id: p.id,
                 languages: p.request.languages.clone(),
+                can_wait: p.request.can_wait,
             };
             send(socket, &start).await?;
             p.announced = true;

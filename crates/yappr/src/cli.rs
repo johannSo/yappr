@@ -8,10 +8,10 @@ use std::{
     time::{Duration, Instant},
 };
 use yappr_core::{
-    audio,
+    audio_file::{self, Unusable},
     catalog::{self, catalog},
     download::Store,
-    engine::{self, CancelToken, LocalEngine},
+    engine::{self, CancelToken, LocalEngine, segments},
     ipc::{self, Command},
     net::reach,
     paths::Paths,
@@ -39,7 +39,7 @@ yappr toggle             start or stop
 yappr cancel             throw the recording away
 yappr status             what Yappr is doing
   --shared               whether others can use this computer right now
-yappr transcribe FILE    print what is said in a WAV file
+yappr transcribe FILE    print what is said in an audio file
   --model ID             with this model
 yappr models             the installed models
   list [--all]           the installed models, or every one there is
@@ -260,7 +260,12 @@ fn transcribe(file: &Path, model: Option<&str>) -> Result<()> {
     if !store.is_installed(model) {
         bail!("{id} isn't installed; run: yappr models install {id}");
     }
-    let pcm = audio::read_wav(file)?;
+    let cancel = CancelToken::new();
+    let contents = audio_file::read(file, None, &cancel)
+        .map_err(|e| anyhow::anyhow!("{}: {e}. {}", file.display(), e.more()))?;
+    if contents.damaged {
+        eprintln!("Part of this file is damaged, so some of the text may be missing.");
+    }
     for device in engine::describe_devices() {
         log::debug!("device: {device}");
     }
@@ -268,16 +273,21 @@ fn transcribe(file: &Path, model: Option<&str>) -> Result<()> {
     let mut engine = LocalEngine::new(store, paths.data.join("vad"), speeds);
     engine.load(&id)?;
     let started = Instant::now();
-    let text = engine
-        .transcribe(&id, &pcm, &settings.listen_for(), &CancelToken::new())
-        .map_err(|e| match Problem::from(e) {
-            Problem::OutOfMemory => anyhow::anyhow!("there isn't enough memory for this model"),
-            other => anyhow::anyhow!("the model failed: {other:?}"),
-        })?;
+    let mut texts = Vec::new();
+    for pcm in (0..).map_while(|n| contents.piece(n)) {
+        let text = engine
+            .transcribe(&id, &pcm, &settings.listen_for(), &cancel)
+            .map_err(|e| match Problem::from(e) {
+                Problem::OutOfMemory => anyhow::anyhow!("there isn't enough memory for this model"),
+                other => anyhow::anyhow!("the model failed: {other:?}"),
+            })?;
+        texts.extend(text);
+    }
     log::debug!("took {:.2} s", started.elapsed().as_secs_f64());
-    match text {
-        Some(text) => say!("{text}"),
-        None => eprintln!("Nobody speaks in this file."),
+    if texts.is_empty() {
+        eprintln!("{}.", Unusable::Silent);
+    } else {
+        say!("{}", segments::join(&texts));
     }
     Ok(())
 }

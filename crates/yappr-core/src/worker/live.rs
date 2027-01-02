@@ -136,6 +136,7 @@ impl Worker {
                 nobody.push(follow.tell);
                 return;
             }
+            s.put_off_file();
             s.following = Some(Following {
                 follow,
                 at: 0,
@@ -507,6 +508,7 @@ mod tests {
             self.worker.submit(Job {
                 pcm: Arc::new(second()),
                 languages: Vec::new(),
+                can_wait: false,
                 cancel: CancelToken::new(),
                 answer: Box::new(move |a| tx.send(a).unwrap()),
             });

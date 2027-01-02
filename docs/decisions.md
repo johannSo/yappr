@@ -220,6 +220,34 @@ They are in the git history before 1.0. `data/` is untouched.
   with the computer in Handy's benchmark. For graphics cards, it knows the big
   families. Once a model is installed, it's measured.
 
+## Audio files
+
+- **The text isn't put into the History,** whatever its settings say, and neither is
+  the sound. It's usually what someone else said, and the file is still there. It's
+  in the window until someone closes it, opens another file or quits Yappr. It's
+  never typed, because nobody knows where the cursor is by then.
+- **Symphonia and `symphonia-opus` read the files.** Both are Rust without C, so
+  there is nothing to install or to put into the packages. Both are under the MPL 2.0,
+  which fits as long as their own files stay unchanged. Symphonia's `opt-simd` would
+  use AVX, so it's off. It has no Opus itself, which is what WhatsApp uses.
+- `symphonia-opus` is young. Its sound was compared with that of `libopus`: the
+  difference is 135 dB below the sound or less. It has no unsafe code, so a damaged
+  file can't do more than stop it, and that is caught. `libopus` would have been a
+  second thing to compile in C.
+- **What is in the file counts, not its name.** Files saved from a chat often have
+  the wrong one.
+- **A file goes to the model in pieces of up to 30 seconds,** cut where it's quiet.
+  That gives the bar something to show, and only one piece starts over when someone
+  dictates.
+- **A dictation interrupts a file.** The worker stops the piece it's on and does it
+  again afterwards. This also counts for files of paired computers. One with an older
+  Yappr finishes the piece first.
+- Two hours is the most in the window. The sound waits in memory, 2 MB for each
+  minute. `yappr transcribe` has no limit.
+- An update that nobody asked for waits as long as a file is open, or its text would
+  be gone.
+- One file at a time, so that it's always clear which text belongs to which.
+
 ## Several computers
 
 - Every message is JSON, and audio is sent as raw samples. Both sides say which

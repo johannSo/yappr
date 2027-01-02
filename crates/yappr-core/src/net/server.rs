@@ -495,6 +495,7 @@ fn clean(text: &str) -> String {
 struct Incoming {
     pcm: Vec<f32>,
     languages: Vec<String>,
+    can_wait: bool,
 }
 
 struct Session {
@@ -600,7 +601,11 @@ impl Session {
         outcomes: &mpsc::UnboundedSender<(u64, Inserted)>,
     ) -> Option<ToClient> {
         match message {
-            ToServer::Start { id, languages } => {
+            ToServer::Start {
+                id,
+                languages,
+                can_wait,
+            } => {
                 self.forget(id);
                 if self.recordings.len() + self.jobs.len() >= MOST_AT_ONCE {
                     let problem = Problem::Busy;
@@ -608,8 +613,12 @@ impl Session {
                 }
                 self.shared.host.prepare();
                 let languages = languages.into_iter().take(200).collect();
-                let pcm = Vec::new();
-                self.recordings.insert(id, Incoming { pcm, languages });
+                let recording = Incoming {
+                    pcm: Vec::new(),
+                    languages,
+                    can_wait,
+                };
+                self.recordings.insert(id, recording);
                 None
             }
             ToServer::Finish { id, samples } => {
@@ -625,6 +634,7 @@ impl Session {
                 self.shared.host.transcribe(Job {
                     pcm: Arc::new(recording.pcm),
                     languages: recording.languages,
+                    can_wait: recording.can_wait,
                     cancel,
                     answer: Box::new(move |answer| {
                         let _ = answers.send((id, answer));

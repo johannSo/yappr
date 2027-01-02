@@ -38,6 +38,13 @@ pub fn speech(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// The start of the same speech, as different apps would save it.
+pub fn voice_file(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../yappr-core/tests/files")
+        .join(name)
+}
+
 /// The folder with a real model, for the tests that need one. Downloads it if
 /// it isn't there.
 pub fn real_models() -> PathBuf {
