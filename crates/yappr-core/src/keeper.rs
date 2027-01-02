@@ -50,7 +50,7 @@ pub enum Order {
         id: Id,
         said: Said,
         text: String,
-        /// What it was before clean-up, if that changed it.
+        /// What it would be without clean-up and plugins.
         original: Option<String>,
     },
     /// There is no text, or no place for it. Answered with [`News::Saved`].

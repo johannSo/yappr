@@ -105,6 +105,7 @@ pub fn write(view: &View) -> String {
             s.dictation.spoken_symbols, s.dictation.numbers
         ),
     );
+    line("Plugins", format!("{} on", s.plugins.on.len()));
     line(
         "Microphone",
         if s.dictation.microphone.is_some() {

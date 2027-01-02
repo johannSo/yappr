@@ -65,6 +65,10 @@ impl Paths {
     pub fn settings(&self) -> PathBuf {
         self.config.join("settings.toml")
     }
+    /// Where the user puts plugins.
+    pub fn plugins(&self) -> PathBuf {
+        self.config.join("plugins")
+    }
     pub fn database(&self) -> PathBuf {
         self.data.join("yappr.db")
     }

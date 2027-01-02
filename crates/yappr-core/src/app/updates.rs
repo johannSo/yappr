@@ -219,6 +219,8 @@ impl Hub {
             || self.saving > 0
             || !self.view.retrying.is_empty()
             || self.view.file.as_ref().is_some_and(|f| f.is_busy())
+            || self.clean_up.is_busy()
+            || self.plugins.is_busy()
             || self.worker.is_busy()
             || lock(&self.outside.server)
                 .as_ref()

@@ -3,15 +3,14 @@
 //!
 //! Every text that this computer inserts or keeps comes through
 //! [`Hub::clean_up`] once and goes on in [`Hub::send_on`], with or without the
-//! model's help.
+//! model's help. From there the user's plugins get it.
 
-use super::{Event, Hub, Put, spawn};
+use super::{Event, Hub, spawn};
 use crate::{
     clean_up::{Cleaned, Cleaner, Kept, Model, Request, SIZE, Trouble, time_for},
-    dictation::{Id, Input},
+    dictation::Id,
     download::{DownloadError, Stop},
     engine::CancelToken,
-    insert::Way,
     keeper::Order,
     net::{
         protocol::{Download, DownloadProblem},
@@ -62,13 +61,13 @@ pub(super) enum News {
     Cleaned(u64, Cleaned),
 }
 
-/// Where a text goes.
+/// Whose text it is, and with that where it goes.
 pub(super) enum For {
     /// To the cursor.
     Dictation(Id),
-    /// Into the history, after trying again.
+    /// Into the history, where someone tried it again.
     Entry(i64),
-    /// To the cursor, from a phone.
+    /// Something said into a phone, for this computer's cursor.
     Phone(InsertAnswer),
 }
 
@@ -110,6 +109,10 @@ impl CleanUp {
 
     pub fn next_deadline(&self) -> Option<Instant> {
         self.waiting.iter().map(|w| w.until).min()
+    }
+
+    pub fn is_busy(&self) -> bool {
+        !self.waiting.is_empty()
     }
 
     fn is_resting(&self) -> bool {
@@ -196,22 +199,7 @@ impl Hub {
         // What it would be without clean-up.
         let original = cleaned.map(|_| write(settings, said));
         let original = original.filter(|o| *o != text);
-        match goes {
-            For::Dictation(id) => {
-                // It may have been cancelled meanwhile.
-                if let Some(job) = self.jobs.get_mut(&id) {
-                    job.original = original;
-                    let text = Some(text);
-                    self.ended(id, Input::Transcribed { id, text });
-                }
-            }
-            For::Entry(entry) => self.tried_again(entry, text, original),
-            For::Phone(answer) => {
-                self.last_use = Instant::now();
-                let way = Way::from(&self.view.settings.dictation);
-                let _ = self.inserter.send(Put::FromPhone { text, way, answer });
-            }
-        }
+        self.write(goes, text, original);
     }
 
     pub(super) fn clean_up_news(&mut self, news: News) {
@@ -269,16 +257,24 @@ impl Hub {
         }
         let jobs = self.jobs.iter().filter(|(_, job)| !job.kept);
         let mut texts: Vec<_> = jobs
-            .filter_map(|(id, job)| Some((*id, job.said(), job.heard.as_deref()?)))
+            .filter_map(|(id, job)| {
+                let heard = job.heard.as_deref()?;
+                let order = Order::Text {
+                    id: *id,
+                    said: job.said(),
+                    // The plugins are being stopped, but it was clean already.
+                    text: match &job.before {
+                        Some(text) => text.clone(),
+                        None => output::write(&self.view.settings, heard),
+                    },
+                    original: job.original.clone(),
+                };
+                Some((*id, order))
+            })
             .collect();
-        texts.sort_by_key(|(id, ..)| *id);
-        for (id, said, heard) in texts {
-            let _ = self.keeper.send(Order::Text {
-                id,
-                said,
-                text: output::write(&self.view.settings, heard),
-                original: None,
-            });
+        texts.sort_by_key(|(id, _)| *id);
+        for (_, order) in texts {
+            let _ = self.keeper.send(order);
         }
         // Whatever isn't written in time is still in the recording's own file.
         let (done, written) = channel();

@@ -22,7 +22,7 @@ cargo run -p yappr
 cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 YAPPR_TEST_MODELS=~/yappr-test-models cargo test --workspace -- --ignored  # real models, 5 GB
-cargo test -p yappr --test updates        # one of: one_computer, two_computers, phone, serving, updates
+cargo test -p yappr --test updates        # one of: one_computer, two_computers, phone, plugins, serving, updates
 scripts/package.sh                        # dist/yappr-<version>-x86_64-linux.tar.gz
 scripts/packages.sh                       # .deb, .rpm, Arch and AppImage from that, needs nfpm
 docker build -f packaging/container/Dockerfile -t yappr .  # the server's image
@@ -54,7 +54,8 @@ The first build compiles the engine (18 minutes). Install `ccache` and set
 - `clean_up.rs` is optional and has a language model take out fillers and fix the
   grammar. `clean_up/helper.rs` runs it in a process of its own (`process.rs`), on
   the speech engine's ggml (`qwen.cpp`). `check.rs` decides whether an answer may be
-  used, start there. `app/clean_up.rs` is the hub's part.
+  used, start there. `app/clean_up.rs` is the hub's part, and where every finished
+  text comes in: clean-up, then `output.rs`, then the plugins.
 - `recorder.rs`, `insert.rs`, `player.rs`: microphone, cursor, speakers.
 - `tray.rs` is the icon in the desktop's tray. Its pictures are in `assets/tray`.
 - `audio_file.rs` reads audio files of every kind. `app/files.rs` is the hub's part.
@@ -66,6 +67,10 @@ The first build compiles the engine (18 minutes). Install `ccache` and set
 - `handy.rs` moves in from Handy: it finds and checks models, `handy/settings.rs`
   translates settings, `app/handy.rs` is the hub's part. Handy's files are only
   read.
+- `plugins.rs` sends a text through the user's own programs, on a thread of its
+  own. `plugins/run.rs` runs one and stops everything it started. The hub's part
+  is `app/plugins.rs`: every finished text goes through `write`, once, as the last
+  step. `docs/plugins.md` is what plugins rely on.
 - `net/`: `server.rs`, `identity.rs` (keys and who is paired) and `reach.rs` (which
   addresses others get, also from inside a container). The rest is in
   `yappr-link`: `protocol.rs` (messages), `code.rs` (pairing codes), `client.rs`.

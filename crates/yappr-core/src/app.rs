@@ -6,6 +6,7 @@ mod files;
 mod gnome;
 mod handy;
 mod order;
+mod plugins;
 mod updates;
 
 use crate::{
@@ -35,6 +36,7 @@ use crate::{
     },
     order::{Round, Who},
     paths::Paths,
+    plugins::for_the_cursor,
     recorder::{Levels, Microphone},
     recording::Recording,
     service,
@@ -155,6 +157,8 @@ pub enum Do {
     AllowTyping,
     /// The user may have changed something in GNOME.
     LookAtGnome,
+    /// Something may have changed in the plugins folder.
+    LookAtPlugins,
     /// The window system can't show the pill.
     NoPill,
     /// The music goes on, even in the middle of a recording.
@@ -239,6 +243,7 @@ enum Event {
     MovingIn(u32),
     /// `None` if it was stopped.
     MovedIn(Option<Box<FromHandy>>),
+    Plugins(plugins::News),
 }
 
 type Watcher = Box<dyn Fn() + Send + Sync>;
@@ -353,6 +358,8 @@ impl App {
             let _ = tell.send(Event::Do(Do::Show));
         });
 
+        let plugins = plugins::Plugins::start(&parts.paths);
+
         let view = View {
             about: parts.about,
             phase: view::Phase::Idle,
@@ -376,6 +383,7 @@ impl App {
             clean_up: Default::default(),
             updates: Default::default(),
             handy: Default::default(),
+            plugins: plugins.shown(),
             quitting: false,
             restarting: false,
             settings,
@@ -426,6 +434,7 @@ impl App {
             handy: parts.handy,
             reach: parts.reach,
             moving_in: None,
+            plugins,
             listening: false,
             trying: false,
             notice_until: None,
@@ -651,9 +660,11 @@ struct Current {
     /// The entry this came from, when trying again.
     entry: Option<i64>,
     /// What was said, once that is known. Nobody has to transcribe it again,
-    /// though it may still be cleaned up.
+    /// though it may still be cleaned up and go through plugins.
     heard: Option<String>,
-    /// What the text would be without that, if it's another one.
+    /// The text without plugins, from when they get it until it's saved.
+    before: Option<String>,
+    /// What the text would be without clean-up and plugins, if it's another one.
     original: Option<String>,
     /// The history has the text, or is about to.
     kept: bool,
@@ -752,6 +763,7 @@ struct Hub {
     reach: Reach,
     /// Stops taking over from Handy, while that runs.
     moving_in: Option<Stop>,
+    plugins: plugins::Plugins,
     listening: bool,
     trying: bool,
     notice_until: Option<Instant>,
@@ -982,6 +994,7 @@ impl Hub {
             Event::HandyFound(found) => self.view.handy.found = found,
             Event::MovingIn(percent) => self.moving_in(percent),
             Event::MovedIn(outcome) => self.moved_in(outcome),
+            Event::Plugins(news) => self.plugins_said(news),
         }
     }
 
@@ -1059,6 +1072,7 @@ impl Hub {
             Do::SetUpKey => self.set_up_key(),
             Do::AllowTyping => self.allow_typing(),
             Do::LookAtGnome => self.look_at_gnome(),
+            Do::LookAtPlugins => self.look_at_plugins(),
             Do::NoPill => {
                 self.pill = false;
                 self.no_pill();
@@ -1089,6 +1103,7 @@ impl Hub {
         self.opened = None;
         self.stops.values().for_each(Stop::stop);
         self.stop_taking_over();
+        self.stop_plugins();
         // Nothing can be done about it once the program is gone.
         self.media.finish();
         self.view.quitting = true;
@@ -1102,6 +1117,7 @@ impl Hub {
             return;
         }
         self.save();
+        self.plugins_changed(&after);
         if before.dictation.microphone != after.dictation.microphone {
             self.listen_again();
         }
@@ -1272,6 +1288,7 @@ impl Hub {
             early: None,
             entry,
             heard: None,
+            before: None,
             original: None,
             kept: false,
             spoken: CancelToken::new(),
@@ -1376,6 +1393,7 @@ impl Hub {
 
     fn insert(&mut self, id: Id, text: String) -> Option<Input> {
         let job = self.jobs.get_mut(&id)?;
+        let before = job.before.take();
         // Without a history the recording stays until the text has arrived.
         job.kept = self.view.settings.dictation.keep_history;
         if job.kept {
@@ -1383,7 +1401,7 @@ impl Hub {
                 id,
                 said: job.said(),
                 text: text.clone(),
-                original: job.original.take(),
+                original: job.original.take().or_else(|| before.clone()),
             };
             self.keep(order);
         }
@@ -1394,6 +1412,10 @@ impl Hub {
             return Some(Input::Inserted(id));
         }
         let way = Way::from(&self.view.settings.dictation);
+        let text = match before {
+            Some(_) => for_the_cursor(&text, &way).into_owned(),
+            None => text,
+        };
         let _ = self.inserter.send(Put::Text { id, text, way });
         None
     }

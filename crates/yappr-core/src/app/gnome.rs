@@ -184,6 +184,9 @@ fn words(notice: &Notice) -> Option<(String, &'static str, Option<i64>)> {
             None,
         )),
         Notice::Microphone => Some(("Mic disconnected".into(), "", None)),
+        Notice::Plugin(trouble, more) => {
+            Some((trouble.tell(*more), "Your text went on without it.", None))
+        }
         Notice::Failed { entry, reason } => {
             Some((reason.clone(), "", (*entry != 0).then_some(*entry)))
         }

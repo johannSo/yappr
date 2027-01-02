@@ -118,7 +118,7 @@ pub fn run_script(mut command: Command, stdin: &[u8], timeout: Duration) -> io::
 
 /// On a thread: a program that doesn't read must not block us. One that exits
 /// early breaks the pipe, and its status says why.
-fn feed(child: &mut Child, bytes: &[u8]) {
+pub(crate) fn feed(child: &mut Child, bytes: &[u8]) {
     if let Some(mut pipe) = child.stdin.take() {
         let bytes = bytes.to_vec();
         std::thread::spawn(move || {

@@ -77,6 +77,8 @@ pub fn content(view: &View) -> Option<Content> {
         (Some(Notice::Microphone), _) => {
             (Some(Small::Failed), Some("Mic disconnected".into()), None)
         }
+        // The text is where it belongs, so this is no failure of the dictation.
+        (Some(Notice::Plugin(trouble, more)), _) => (None, Some(trouble.tell(*more)), None),
     };
     Some(Content {
         dots,
@@ -326,6 +328,7 @@ mod tests {
             old_app: false,
             gnome: None,
             clean_up: Default::default(),
+            plugins: Default::default(),
             updates: Default::default(),
             handy: Default::default(),
             quitting: false,

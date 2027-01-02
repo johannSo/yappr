@@ -230,6 +230,7 @@ impl Main {
         text_rows.extend(self.clean_up_rows(t, cx));
         text_rows.extend(self.spoken_rows(t, cx));
         text_rows.push(self.output_row(t, cx));
+        text_rows.push(self.plugins_row(t, cx));
         text_rows.push(
             self.switch_row(
                 "keep-history",

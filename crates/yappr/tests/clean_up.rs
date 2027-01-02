@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{CLEANED, Computer, SPOKEN, free_port, until, wait};
+use common::{CLEANED, Computer, SPOKEN, free_port, until, wait, write_program};
 use std::{fs, time::Instant};
 use yappr_core::{clean_up::Kept, history::Entry};
 
@@ -134,6 +134,51 @@ fn quitting_during_a_clean_up_keeps_the_text() {
     c.run(&["quit"]);
     assert!(c.wait_for_exit());
     assert_eq!(newest(&c), (Some(SPOKEN.into()), None));
+    assert_eq!(c.typed(), "");
+}
+
+/// Every kind of change is on, and the last one is a plugin.
+fn with_everything(plugin: &str) -> Computer {
+    let mut c = laptop();
+    let said = format!("{SPOKEN}New line. Bring three chairs to example dot com.");
+    c.set("YAPPR_TEST_ENGINE", said);
+    c.change_settings(
+        "spoken_symbols = true\nnumbers = \"digits\"\n\n[output]\nfull_stop = \"never\"\n\
+         space_after = true\n\n[plugins]\non = [\"mine\"]",
+    );
+    let folder = c.paths().plugins();
+    fs::create_dir_all(&folder).unwrap();
+    write_program(&folder.join("mine"), &format!("#!/bin/sh\n{plugin}\n"));
+    c
+}
+
+const WITHOUT_CLEAN_UP: &str =
+    "Um, we need the the door on Monday.\nBring 3 chairs to example.com ";
+
+#[test]
+fn everything_that_changes_a_text_has_its_turn_once() {
+    let mut c = with_everything("echo x >>runs; sed 's/door/gate/; s/com $/com!/'");
+    c.start().dictate(0.6);
+    let text = "We need the gate on Monday.\nBring 3 chairs to example.com!";
+    c.until_typed(text);
+    let original = Some(WITHOUT_CLEAN_UP.to_owned());
+    assert_eq!(newest(&c), (Some(text.to_owned()), original));
+    assert_eq!(c.clean_ups(), (1, 1));
+    let runs = fs::read_to_string(c.paths().plugins().join("runs")).unwrap();
+    assert_eq!(runs, "x\n");
+}
+
+#[test]
+fn quitting_during_a_plugin_keeps_what_was_cleaned_up() {
+    let mut c = with_everything("echo x >>runs; exec sleep 100");
+    c.start().dictate(0.6);
+    let runs = c.paths().plugins().join("runs");
+    until("the plugin", 10., || runs.exists().then_some(()));
+    c.run(&["quit"]);
+    assert!(c.wait_for_exit());
+    let text = "We need the door on Monday.\nBring 3 chairs to example.com ";
+    let original = Some(WITHOUT_CLEAN_UP.to_owned());
+    assert_eq!(newest(&c), (Some(text.to_owned()), original));
     assert_eq!(c.typed(), "");
 }
 

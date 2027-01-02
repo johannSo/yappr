@@ -44,6 +44,7 @@ pub enum Page {
     Settings,
     Output,
     Shortcuts,
+    Plugins,
     About,
     Licences,
 }
@@ -52,7 +53,7 @@ impl Page {
     fn parent(self) -> Self {
         match self {
             Self::File => Self::Dictation,
-            Self::Output | Self::Shortcuts | Self::About => Self::Settings,
+            Self::Output | Self::Shortcuts | Self::Plugins | Self::About => Self::Settings,
             Self::Licences => Self::About,
             page => page,
         }
@@ -192,6 +193,7 @@ impl Main {
             "settings" => Page::Settings,
             "output" => Page::Output,
             "shortcuts" => Page::Shortcuts,
+            "plugins" => Page::Plugins,
             "about" => Page::About,
             "licences" => Page::Licences,
             _ => Page::Dictation,
@@ -201,6 +203,7 @@ impl Main {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let ticked = this.update(cx, |this: &mut Self, cx| {
                     this.watch_gnome();
+                    this.watch_plugins();
                     if this.setup.is_some() || this.page == Page::Computers {
                         cx.notify();
                     }
@@ -312,6 +315,7 @@ impl Main {
         self.menu = None;
         self.scroll.set_offset(point(px(0.), px(0.)));
         self.listen(cx);
+        self.watch_plugins();
         cx.notify();
     }
 
@@ -626,6 +630,7 @@ impl Render for Main {
                 Page::Settings => self.render_settings(&t, cx),
                 Page::Output => self.render_output(&t, cx),
                 Page::Shortcuts => self.render_shortcuts(&t, cx),
+                Page::Plugins => self.render_plugins(&t, cx),
                 Page::About => self.render_about(&t, cx),
                 Page::Licences => self.render_licences(&t, cx),
             };

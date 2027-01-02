@@ -33,6 +33,8 @@ pub enum Notice {
     /// It's there because the user wants it there.
     OnClipboard,
     Microphone,
+    /// The text went on without it, and without this many others.
+    Plugin(crate::plugins::Trouble, usize),
 }
 
 /// An audio file that someone dropped onto the window.
@@ -207,6 +209,7 @@ pub struct View {
     pub clean_up: crate::app::CleanUp,
     pub updates: Updates,
     pub handy: crate::handy::Shown,
+    pub plugins: crate::plugins::Shown,
     pub quitting: bool,
     /// Quitting only to come back as another version.
     pub restarting: bool,

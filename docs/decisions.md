@@ -123,6 +123,49 @@ They are in the git history before 1.0. `data/` is untouched.
   music to be back.
 - If a browser speaks for itself, its Plasma helper isn't told as well.
 
+## Plugins
+
+- **A plugin is a program, not a library:** the text goes in, the changed one
+  comes out. Any language will do, and whatever goes wrong stays outside Yappr.
+  There is no store, nothing is downloaded, and none can change the window.
+- **New ones are off.** The settings only list the names of those that are on, so
+  a new file can't switch itself on. A changed file with the same name stays on:
+  whoever can write there can already run programs as you.
+- **They come last,** after everything that Yappr changes itself. They run once for
+  each text, on the computer whose user switched them on, so nobody else can start
+  them from outside.
+- **What another computer or a phone gets has no plugins of this one.** They
+  belong to the person, not to the model. What a phone sends to this computer's
+  cursor does go through them, because it ends up in this user's apps.
+- **An audio file has none either.** It's mostly what someone else said.
+- **`yappr transcribe` has none.** It prints what the model heard, also without
+  the vocabulary, and a pipe does the same.
+- **One thread runs them all,** one text after another, so a plugin with a file of
+  its own never meets itself. The hub waits for nothing. Without plugins a text
+  doesn't even go there.
+- **5 seconds each, 10 together, and none later than 25 after the text was
+  ready.** A phone waits 45 seconds for its text to be typed.
+- **An empty answer counts as a failure.** A plugin that forgot to print looks the
+  same as one that means it, and guessing wrong would lose what was said.
+- **A plugin that fails stays on.** The next text may work, for instance once the
+  network is back. The pill names it each time.
+- **Stopping one stops everything it started.** Its process group isn't enough,
+  because a program can leave that. All carry a variable that Yappr looks for in
+  `/proc`. Whoever removes it on purpose gets away. If a plugin answers properly,
+  what it left running may go on.
+- **It only learns the languages** besides the text. The app that is being typed
+  into isn't known on every desktop, and may be another one by the time the text
+  is there. More variables can be added later.
+- **What it prints as an error goes nowhere,** because it could quote the text. The
+  log has the plugin's name and what went wrong.
+- **Line breaks and tabs from a plugin become spaces** wherever Yappr presses
+  keys. They could send a message or run a command. The clipboard alone, a script
+  of your own and the History get them. With spoken symbols on, only tabs become
+  spaces: the line breaks may have been spoken, and [are never
+  Enter](#symbols-and-numbers) then.
+- **The History keeps the finished text,** and [the original](#clean-up) if it was
+  another. If you quit while a plugin works, the text from before is saved.
+
 ## Clean-up
 
 - **The model is Utter's Qwen3 1.7B** (`hpal007/utter-dictation-cleanup-GGUF`,
@@ -196,9 +239,10 @@ They are in the git history before 1.0. `data/` is untouched.
 - **The helper starts when you begin to speak,** so the model is loaded by the time
   the text comes. It's released together with the speech model, after
   `unload_model_after_seconds`.
-- **The original in the History** is what would have been inserted without clean-up.
-  It's an extra column that older versions don't mind, so the database keeps its
-  number.
+- **The original in the History** is what would have been inserted without clean-up
+  and without [plugins](#plugins). There is only one of them, closest to what was
+  said, because that is what someone looks for when a text is wrong. It's an extra
+  column that older versions don't mind, so the database keeps its number.
 - **The model isn't on the Models page.** That list is Handy's and is about speech.
   The file lies in the same folder and is checked in the same way.
 
@@ -251,9 +295,12 @@ They are in the git history before 1.0. `data/` is untouched.
 
 ## How text comes out
 
-- **`output::write` has the whole order,** once per text, on the computer that
-  writes it: first [symbols and numbers](#symbols-and-numbers) with the vocabulary,
-  then `output::shape`. That one comes after everything that looks at words, because
+- **A text changes in this order:** [clean-up](#clean-up), `output::write`, and last
+  the [plugins](#plugins). Each happens once per text, on the computer that writes
+  it. `app/clean_up.rs` is where every text comes in.
+- **`output::write` is all that has fixed rules:** first
+  [symbols and numbers](#symbols-and-numbers) with the vocabulary, then
+  `output::shape`. That one comes after everything that looks at words, because
   a text in small letters or without its full stop is harder to read for other
   rules. A text that has to stay exactly as it is doesn't go through it.
 - **Who has it:** dictations here, those a paired computer transcribed, "Try

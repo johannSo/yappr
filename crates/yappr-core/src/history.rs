@@ -24,7 +24,7 @@ pub struct Entry {
     pub seconds: f64,
     /// `None`: it couldn't be transcribed yet.
     pub text: Option<String>,
-    /// What it was before clean-up, if that changed it.
+    /// What it would be without clean-up and plugins, if that's another one.
     pub original: Option<String>,
     /// What to tell the user about a failed one.
     pub problem: Option<String>,
@@ -248,7 +248,8 @@ impl History {
         }
     }
 
-    /// Remembers what a text was before it was cleaned up, if that's another one.
+    /// Remembers what a text would be without clean-up and plugins, if that's
+    /// another one.
     pub fn keep_original(&self, id: i64, original: &str) -> Result<()> {
         self.db.execute(
             "UPDATE dictation SET original = ?1 WHERE id = ?2 AND text IS NOT ?1",
@@ -578,6 +579,21 @@ mod tests {
         ] {
             assert_eq!(h.list(search, 9).unwrap().len(), hits, "{search}");
         }
+    }
+
+    #[test]
+    fn a_changed_text_keeps_what_it_was() {
+        let (_temp, h) = open();
+        let id = h.add(1, &pcm(), "HELLO").unwrap();
+        h.keep_original(id, "HELLO").unwrap();
+        assert_eq!(h.get(id).unwrap().unwrap().original, None);
+        h.keep_original(id, "hello").unwrap();
+        let entry = h.get(id).unwrap().unwrap();
+        assert_eq!(entry.original.as_deref(), Some("hello"));
+        h.delete(id).unwrap();
+        // Deleted while the plugins still had it.
+        h.keep_original(id, "hello").unwrap();
+        assert_eq!(h.count().unwrap(), 0);
     }
 
     #[test]

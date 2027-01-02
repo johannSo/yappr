@@ -31,6 +31,7 @@ pub struct Settings {
     pub computers: Computers,
     pub vocabulary: Vocabulary,
     pub output: Output,
+    pub plugins: Plugins,
     /// Where the first-run questions were left.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub setup: Option<crate::setup::Progress>,
@@ -290,6 +291,15 @@ pub enum FullStop {
     Never,
 }
 
+/// Programs of the user's own that change every text.
+#[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Plugins {
+    /// The names of those that are on, in the order they run. A file that is
+    /// new in the folder is never in here by itself.
+    pub on: Vec<String>,
+}
+
 /// Why a word or a replacement wasn't added.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refused {
@@ -442,6 +452,29 @@ impl Vocabulary {
     }
 }
 
+impl Plugins {
+    /// Switches one on, as the last one, or off.
+    pub fn switch(&mut self, name: &str, on: bool) {
+        self.on.retain(|n| n != name);
+        if on {
+            self.on.push(name.to_owned());
+        }
+    }
+
+    /// Lets it run before the one that ran before it.
+    pub fn move_up(&mut self, name: &str) {
+        if let Some(at @ 1..) = self.on.iter().position(|n| n == name) {
+            self.on.swap(at, at - 1);
+        }
+    }
+
+    /// Someone may have written one down twice.
+    fn tidy(&mut self) {
+        let mut seen = std::collections::HashSet::new();
+        self.on.retain(|name| seen.insert(name.clone()));
+    }
+}
+
 const HEADER: &str =
     "# Yappr's settings. The app rewrites this file when you change something in it.\n\n";
 
@@ -461,6 +494,7 @@ impl Settings {
         let d = &mut settings.dictation;
         d.max_seconds = d.max_seconds.clamp(5, 1800);
         d.tidy_keys();
+        settings.plugins.tidy();
         Ok(settings)
     }
 
@@ -596,6 +630,22 @@ min_term_chars = 6
 from = "squi"
 to = "GUI"
 "#;
+
+    #[test]
+    fn plugins_stay_in_the_order_the_user_gave_them() {
+        assert!(Settings::default().plugins.on.is_empty());
+        let mut plugins = Settings::parse("[plugins]\non = [\"a\", \"b\", \"a\"]")
+            .unwrap()
+            .plugins;
+        plugins.switch("c", true);
+        assert_eq!(plugins.on, ["a", "b", "c"]);
+        plugins.move_up("c");
+        plugins.move_up("a");
+        plugins.move_up("missing");
+        assert_eq!(plugins.on, ["a", "c", "b"]);
+        plugins.switch("a", false);
+        assert_eq!(plugins.on, ["c", "b"]);
+    }
 
     fn check_migrated(paths: &Paths, old: &Path) {
         let (settings, origin) = load(paths).unwrap();

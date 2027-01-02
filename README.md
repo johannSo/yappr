@@ -266,6 +266,34 @@ printf '%s\n' "$text" >> ~/notes.txt
 
 Make it executable with `chmod +x`, then write its path into Settings.
 
+## Plugins
+
+A plugin is a program or a script of your own that changes what you dictate
+before it's inserted. It gets the text on its standard input and prints the
+changed one:
+
+```bash
+#!/bin/sh
+tr '[:lower:]' '[:upper:]'
+```
+
+Put it into `~/.config/yappr/plugins`, make it executable with `chmod +x`, and
+switch it on in Settings → Plugins. With several on, you choose the order there.
+
+**A plugin can read everything you dictate and do whatever you can do on this
+computer.** Nobody checks it, so only switch on what you trust. New ones are
+always off.
+
+If one hangs, crashes or answers nonsense, your text goes on without it, and
+Yappr says which one it was. The History also has the text as you said it.
+
+They change what you dictate on this computer, and what you say into your phone
+for this computer. What `yappr transcribe` prints and what this computer
+transcribes for others stays as it is.
+
+[docs/plugins.md](docs/plugins.md) explains how to write one, and
+[examples/plugins](examples/plugins) has two to start with.
+
 ## Choosing a model
 
 Setup and the Models page recommend one for your languages and your computer.
@@ -753,7 +781,7 @@ port = 7411                        # for other computers
 | | |
 |---|---|
 | History, recordings, models, pairings | `~/.local/share/yappr` |
-| Settings | `~/.config/yappr` |
+| Settings, plugins | `~/.config/yappr` |
 | Log, when started by the service | `journalctl --user -u yappr` |
 
 ## Troubleshooting
@@ -771,6 +799,10 @@ terminal. On GNOME, see [there](#gnome).
 
 **Characters go missing in one app.** Choose "Pasting" instead of "Typing" in
 Settings, or another tool.
+
+**It says that a plugin failed.** Your text is there, but without what the plugin
+does. Settings → Plugins says what went wrong, and
+[docs/plugins.md](docs/plugins.md) how to try it in a terminal.
 
 **It hears nothing.** Choose another microphone in Settings. The dots there move
 when it hears you.

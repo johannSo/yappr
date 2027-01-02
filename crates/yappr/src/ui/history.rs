@@ -636,7 +636,7 @@ impl Main {
             )
     }
 
-    /// What a text was before clean-up.
+    /// What a text was before clean-up and plugins.
     fn as_spoken(&self, id: i64, original: &str, t: &Theme, cx: &mut Context<Self>) -> Div {
         div()
             .flex()
