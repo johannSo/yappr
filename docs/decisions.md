@@ -14,7 +14,8 @@ Left out on purpose for now:
 - The endpoint and plugin for OpenClaw.
 - Inserting through `libei`.
 - Per-app styles.
-- The choice of theme. Yappr follows the system's light or dark mode.
+- The Catppuccin and Tokyo Night themes. There are others now, see
+  [Looks](#looks).
 
 Also missing, because the mockup doesn't have it or nothing needs it any more:
 
@@ -536,6 +537,19 @@ They are in the git history before 1.0. `data/` is untouched.
   are 17, the name next to the logo 24, page and dialog titles 26.
 - The light green for "connected" is a little darker than in the mockup, to
   reach a contrast of 4.5 to 1.
+- **Themes only change the window.** The pill lies over other apps and stays
+  black, and the ghost keeps its colours. The phone only has light and dark, and
+  follows its own setting.
+- **There is no green theme.** Green means connected or switched on, amber is a
+  warning and red a problem. They have to stand out in every theme, so none is
+  built around one of them.
+- **A theme this version doesn't know counts as "Same as the system".**
+  Otherwise going back to an older version would lose all settings, not just the
+  theme.
+- Every theme has to pass the same tests: 4.5 to 1 for text, about 3 to 1 for the
+  dots.
+- Red on a red background is hard to read. So "Delete" gets a calmer background
+  under the mouse, in menus as on buttons, and "Update failed" has no red one.
 - Playing a recording uses `pw-play`, `paplay` or `aplay`, whichever is there.
 
 ## Known problems

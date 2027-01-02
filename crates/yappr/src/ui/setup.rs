@@ -472,7 +472,7 @@ impl Main {
                     .justify_center()
                     .size(px(96.))
                     .rounded_full()
-                    .bg(if blue { t.accent } else { t.cream() })
+                    .bg(if blue { t.accent } else { t.cream })
                     .text_color(t.on_accent())
                     .child(icon(symbol, 42.)),
             )
@@ -847,7 +847,7 @@ impl Main {
                             .flex()
                             .items_center()
                             .gap(px(22.))
-                            .child(big_circle(Icon::for_kind(v.about.kind), t.cream(), t))
+                            .child(big_circle(Icon::for_kind(v.about.kind), t.cream, t))
                             .child(self.link.clone())
                             .child(big_circle(Icon::for_kind(kind), t.accent, t)),
                     )

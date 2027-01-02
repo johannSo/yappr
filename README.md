@@ -136,6 +136,9 @@ and which key. It then downloads a model that fits and lets you try it.
 Closing the window leaves Yappr running. "Quit Yappr" is in Settings, and so is
 "Start when I log in".
 
+The window is light or dark, like your system. Under "Theme" in Settings you can
+choose one of the two, or Cream, Rose, Ocean or Plum.
+
 ## The key
 
 Wayland doesn't let apps listen for keys, so Hyprland has to run a command.
@@ -562,7 +565,8 @@ Only updates signed with this project's key are installed.
    are running.
 2. Install this one and start it.
 
-Your microphone, recording limit, way of inserting and vocabulary move over.
+Your microphone, recording limit, way of inserting, light or dark theme and
+vocabulary move over.
 The old settings file stays as it is, with a copy beside it that ends in
 `.before-1.0`. The new service replaces the old autostart entry. The keys you had
 for `yappr --toggle` and `yappr --cancel` keep working.
@@ -570,8 +574,9 @@ for `yappr --toggle` and `yappr --cancel` keep working.
 Your old model files stay in `~/.local/share/yappr/models`. The new Yappr can't
 use them, so you can delete those folders to save space.
 
-The AI clean-up, pausing from the tray icon, themes, per-app styles, the OpenClaw
-connection and inserting through `libei` are gone.
+The AI clean-up, pausing from the tray icon, the Catppuccin and Tokyo Night
+themes, per-app styles, the OpenClaw connection and inserting through `libei` are
+gone.
 [docs/decisions.md](docs/decisions.md) has the full list.
 
 ## Coming from Handy

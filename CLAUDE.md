@@ -126,9 +126,9 @@ tests in `crates/yappr/tests` start the real program with them, each copy with
 folders of its own.
 
 For screens, run a headless Sway with `WLR_BACKENDS=headless
-WLR_RENDERER=pixman`, open a page with `YAPPR_TEST_PAGE` and
-`YAPPR_TEST_THEME=light`, and take pictures with `grim`. `docs/screenshots` has
-the current ones.
+WLR_RENDERER=pixman`, open a page with `YAPPR_TEST_PAGE` in a theme with
+`YAPPR_TEST_THEME=light`, or any other name from `ThemeChoice`, and take
+pictures with `grim`. `docs/screenshots` has the current ones.
 
 ## Style
 

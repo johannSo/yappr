@@ -156,7 +156,7 @@ impl Main {
                 .child(heading(name, 22.).mt(px(10.)).text_color(ink))
                 .child(text(below, 14.).text_color(t.ink_2))
         };
-        let here = big_circle(Icon::for_kind(v.about.kind), t.cream(), t);
+        let here = big_circle(Icon::for_kind(v.about.kind), t.cream, t);
         let there = Icon::for_kind(remote.about.kind);
         let there = if up {
             big_circle(there, t.accent, t)

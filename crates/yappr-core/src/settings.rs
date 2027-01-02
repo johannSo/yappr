@@ -5,7 +5,13 @@ use crate::{
     paths::{Paths, write_private},
 };
 use anyhow::{Context, Result};
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize, Serialize,
+    de::{
+        IntoDeserializer,
+        value::{self, StrDeserializer},
+    },
+};
 use std::{collections::HashSet, fs, path::Path};
 use yappr_link::order::Who;
 
@@ -20,12 +26,49 @@ pub struct Settings {
     pub language: Option<String>,
     /// The speech model on this computer.
     pub model: Option<String>,
+    pub theme: ThemeChoice,
     pub dictation: Dictation,
     pub computers: Computers,
     pub vocabulary: Vocabulary,
     /// Where the first-run questions were left.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub setup: Option<crate::setup::Progress>,
+}
+
+/// The colours of the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeChoice {
+    Light,
+    Dark,
+    Cream,
+    Rose,
+    Ocean,
+    Plum,
+    /// Light or dark, whatever the desktop is set to. Also what a name from a
+    /// later version means, so that going back doesn't lose all settings.
+    #[default]
+    #[serde(other)]
+    System,
+}
+
+impl ThemeChoice {
+    /// In the order they are offered.
+    pub const ALL: [Self; 7] = [
+        Self::System,
+        Self::Light,
+        Self::Dark,
+        Self::Cream,
+        Self::Rose,
+        Self::Ocean,
+        Self::Plum,
+    ];
+
+    /// By its name in the settings file.
+    pub fn named(name: &str) -> Self {
+        let name: StrDeserializer<'_, value::Error> = name.into_deserializer();
+        Self::deserialize(name).unwrap_or_default()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -382,8 +425,8 @@ pub(crate) fn unused_name(path: &Path, suffix: &str) -> std::path::PathBuf {
 }
 
 /// Takes over what still exists in this version: microphone, recording limit,
-/// insertion method and vocabulary. Each is read on its own, so one odd value
-/// doesn't lose the others.
+/// insertion method, light or dark, and vocabulary. Each is read on its own, so
+/// one odd value doesn't lose the others.
 fn migrate(old: &str) -> Settings {
     let mut new = Settings::default();
     let Ok(old) = toml::from_str::<toml::Table>(old) else {
@@ -403,6 +446,12 @@ fn migrate(old: &str) -> Settings {
     new.dictation.insert = match get("inject", "backend").and_then(toml::Value::as_str) {
         None | Some("wtype") => Insert::Type,
         Some(_) => Insert::Paste,
+    };
+    // The old one's other themes are gone.
+    new.theme = match get("ui", "theme").and_then(toml::Value::as_str) {
+        Some("yappr-light") => ThemeChoice::Light,
+        Some("yappr-dark") => ThemeChoice::Dark,
+        _ => ThemeChoice::System,
     };
     if let Some(vocabulary) = old.get("vocabulary") {
         match vocabulary.clone().try_into() {
@@ -431,6 +480,9 @@ model = "parakeet-tdt-v3"
 backend = "ydotool"
 trailing_space = false
 
+[ui]
+theme = "yappr-light"
+
 [vocabulary]
 enabled = true
 terms = ["Hyprland", "sanity.ventures"]
@@ -450,6 +502,7 @@ to = "GUI"
         );
         assert_eq!(settings.dictation.max_seconds, 90);
         assert_eq!(settings.dictation.insert, Insert::Paste);
+        assert_eq!(settings.theme, ThemeChoice::Light);
         assert_eq!(settings.vocabulary.terms, ["Hyprland", "sanity.ventures"]);
         assert_eq!(settings.vocabulary.replacements[0].to, "GUI");
         assert_eq!(settings.vocabulary.min_term_chars, 6);
@@ -545,6 +598,49 @@ to = "GUI"
         assert_eq!(settings.dictation.cancel_key, None);
         assert_eq!(settings.dictation.max_seconds, 300);
         assert!(!settings.dictation.pause_media);
+    }
+
+    #[test]
+    fn a_theme_is_kept_under_its_name() {
+        let temp = Temp::new();
+        let paths = temp.paths();
+        for (name, theme) in [
+            ("system", ThemeChoice::System),
+            ("light", ThemeChoice::Light),
+            ("dark", ThemeChoice::Dark),
+            ("cream", ThemeChoice::Cream),
+            ("rose", ThemeChoice::Rose),
+            ("ocean", ThemeChoice::Ocean),
+            ("plum", ThemeChoice::Plum),
+        ] {
+            assert!(ThemeChoice::ALL.contains(&theme));
+            assert_eq!(ThemeChoice::named(name), theme);
+            let settings = Settings {
+                theme,
+                ..Settings::default()
+            };
+            settings.save(&paths.settings()).unwrap();
+            let text = fs::read_to_string(paths.settings()).unwrap();
+            assert!(text.contains(&format!("\ntheme = \"{name}\"\n")), "{text}");
+            assert_eq!(load(&paths).unwrap(), (settings, Origin::Loaded));
+        }
+    }
+
+    #[test]
+    fn a_theme_from_a_later_version_does_not_lose_the_other_settings() {
+        let settings = Settings::parse("theme = \"sunset\"\nlanguages = [\"de\"]\n").unwrap();
+        assert_eq!(settings.theme, ThemeChoice::System);
+        assert_eq!(settings.languages, ["de"]);
+        // Nor does having none.
+        assert_eq!(Settings::parse("").unwrap().theme, ThemeChoice::System);
+    }
+
+    #[test]
+    fn an_old_theme_that_is_gone_becomes_the_default() {
+        let theme = |name| migrate(&format!("[ui]\ntheme = \"{name}\"\n")).theme;
+        assert_eq!(theme("yappr-dark"), ThemeChoice::Dark);
+        assert_eq!(theme("system"), ThemeChoice::System);
+        assert_eq!(theme("catppuccin-mocha"), ThemeChoice::System);
     }
 
     #[test]

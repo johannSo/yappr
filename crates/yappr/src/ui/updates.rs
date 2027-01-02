@@ -77,7 +77,7 @@ impl Main {
                 };
                 (format!("{who} on Yappr {version}"), t.live, t.live_soft)
             }
-            Stage::Failed => ("Update failed".into(), t.danger, t.danger_soft),
+            Stage::Failed => ("Update failed".into(), t.danger, t.raised),
         };
         let right = match &updates.stage {
             Stage::Ready => {

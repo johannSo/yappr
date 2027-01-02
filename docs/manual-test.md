@@ -35,6 +35,9 @@ automatic tests.
 - [ ] Suspend the computer while speaking and wake it up. Nothing gets stuck, and
       what you said before is there.
 - [ ] Switch the theme on Omarchy. The window follows, the pill stays black.
+- [ ] Choose another theme in Settings. The window changes at once, and the pill
+      stays black. Switching light and dark on the desktop changes nothing now,
+      until "Same as the system" is chosen again.
 - [ ] Drag a voice message from WhatsApp out of the file manager onto the window.
       "Drop it here" covers the window, and the text is right. "Copy" works.
 - [ ] The same with "Transcribe a file". The desktop's own window for choosing files
@@ -92,7 +95,7 @@ automatic tests.
 
 **With a phone**
 
-- [ ] Scan the code from the screen, in light and dark mode.
+- [ ] Scan the code from the screen, in every theme.
 - [ ] Turn the computer's network off with the code on the screen. A hint takes its
       place, and the code is back with the network. Pair with it.
 - [ ] On Android 17, say no to nearby devices. The app says what is missing.

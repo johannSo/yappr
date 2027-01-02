@@ -178,7 +178,7 @@ pub fn button(id: impl Into<ElementId>, look: Look, fit: Fit, t: &Theme) -> Stat
     let (background, ink, over) = match look {
         Look::Main => (t.ink, t.canvas, t.ink.opacity(0.88)),
         Look::Soft => (t.selected, t.ink, t.line_strong),
-        Look::Danger => (t.danger_soft, t.danger, t.danger_soft.opacity(1.6)),
+        Look::Danger => (t.danger_soft, t.danger, t.danger_over()),
         Look::Pill => (t.on_pill_soft, t.on_pill, t.on_pill_soft.opacity(1.8)),
         Look::Plain => (transparent_black(), t.ink_2, t.hover),
     };
