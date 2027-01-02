@@ -34,4 +34,4 @@ pub mod view;
 pub mod vocab;
 pub mod worker;
 
-pub use yappr_link::{audio, hex, languages, recording, version};
+pub use yappr_link::{audio, hex, languages, order, recording, version};

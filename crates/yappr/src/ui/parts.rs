@@ -15,6 +15,7 @@ pub enum Icon {
     Power,
     Forward,
     Down,
+    Up,
     Copy,
     More,
     Play,
@@ -47,6 +48,8 @@ impl Icon {
             Self::Power => "\u{f8c7}",
             Self::Forward => "\u{e5cc}",
             Self::Down => "\u{e313}",
+            // Drawn, see [`up`].
+            Self::Up => "",
             Self::Copy => "\u{e14d}",
             Self::More => "\u{e5d3}",
             Self::Play => "\u{e037}",
@@ -76,7 +79,28 @@ impl Icon {
     }
 }
 
+/// `Icon::Down` upside down. The font doesn't have it.
+fn up(size: f32) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            let at = |x: f32, y: f32| bounds.origin + point(px(x * size), px(y * size));
+            let mut path = PathBuilder::stroke(px(size * 0.095));
+            path.move_to(at(0.285, 0.61));
+            path.line_to(at(0.5, 0.395));
+            path.line_to(at(0.715, 0.61));
+            if let Ok(path) = path.build() {
+                window.paint_path(path, window.text_style().color);
+            }
+        },
+    )
+    .size_full()
+}
+
 pub fn icon(icon: Icon, size: f32) -> Div {
+    if icon == Icon::Up {
+        return div().flex_none().size(px(size)).child(up(size));
+    }
     div()
         .flex_none()
         .size(px(size))

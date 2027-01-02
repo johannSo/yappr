@@ -41,7 +41,8 @@ The first build compiles the engine (18 minutes). Install `ccache` and set
   network or windows. Start here for anything about behaviour.
 - `app.rs` is the hub: one thread that owns all state and handles one `Event`
   after another. It publishes a `View` (`view.rs`) that the window draws.
-  `app/updates.rs` is its part about updates.
+  `app/updates.rs` is its part about updates, `app/order.rs` the one about which
+  computer transcribes.
 - `keeper.rs` keeps a dictation on disk while it's under way and is the one that
   writes the history (`history.rs`).
 - `worker.rs` runs one transcription at a time and unloads idle models. It also
@@ -70,7 +71,8 @@ with a file per page. `ui/theme.rs` has every colour, `ui/parts.rs` the
 building blocks.
 
 `crates/yappr-link` is what both apps share: messages, codes, the client, files,
-recordings, languages. `crates/yappr-dots` has the dot displays.
+recordings, languages, and in `order.rs` who transcribes if the first one can't.
+`crates/yappr-dots` has the dot displays.
 
 `crates/yappr-phone` decides everything for the phone app and knows no Android.
 Its `typing/` is the keyboard: `typist.rs` is what a key does (start there),

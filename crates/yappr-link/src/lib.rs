@@ -7,6 +7,7 @@ pub mod code;
 pub mod files;
 pub mod languages;
 pub mod levels;
+pub mod order;
 pub mod paired;
 pub mod protocol;
 pub mod recording;

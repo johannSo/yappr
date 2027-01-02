@@ -39,9 +39,12 @@ pub fn content(view: &View) -> Option<Content> {
     let (dots, line, retry) = match (&view.notice, dots) {
         (None, None) => return None,
         (None, Some(dots)) => (Some(dots), None, None),
-        (Some(Notice::UsingThis), dots) => (
+        (Some(Notice::Using(other)), dots) => (
             Some(dots.unwrap_or(Small::Writing)),
-            Some(format!("Using this {}", view.noun())),
+            Some(match other {
+                Some(name) => format!("Using {name}"),
+                None => format!("Using this {}", view.noun()),
+            }),
             None,
         ),
         // Someone who is speaking again has moved on.
@@ -190,7 +193,7 @@ impl Render for Overlay {
             div()
                 .relative()
                 .flex()
-                .flex_none()
+                .max_w_full()
                 .items_center()
                 .gap(px(14.))
                 .h(px(HEIGHT))
@@ -212,9 +215,19 @@ impl Render for Overlay {
                     .absolute()
                     .inset_0(),
                 )
-                .children(self.content.dots.map(|_| self.dots.clone()))
-                .children(self.content.line.clone())
-                .children(retry.map(|b| div().mr(px(-13.)).child(b))),
+                .children(
+                    self.content
+                        .dots
+                        .map(|_| div().flex_none().child(self.dots.clone())),
+                )
+                // Someone may have given a computer a long name.
+                .children(
+                    self.content
+                        .line
+                        .clone()
+                        .map(|l| div().min_w_0().truncate().child(l)),
+                )
+                .children(retry.map(|b| div().flex_none().mr(px(-13.)).child(b))),
         )
     }
 }

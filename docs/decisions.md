@@ -196,8 +196,49 @@ They are in the git history before 1.0. `data/` is untouched.
 - If the connection ends three times over the same finished recording, it's given
   up. The recording may be what crashes the other computer, and it would be sent
   again forever.
-- If the desktop is known to be off and this computer may step in, it starts at
-  once and says so on the pill.
+- **Who transcribes is a list,** and this computer is an entry like the others. The
+  desktop and the phone each have their own and go down it by the same rules, in
+  `yappr-link/src/order.rs`. The next one gets the whole recording if one is off,
+  can't be reached, has no model, is full or fails. A recording that is too long
+  for one isn't passed on, because it would be for the others too.
+- **Whoever is known to be off is skipped at once,** and the pill says who does it
+  instead. Every dictation begins at the top again, and those that are off are
+  looked for right then. If one goes off while someone speaks, the next one gets
+  what was said so far and listens along, so its model is loaded by the end.
+- **Everyone gets a recording once at most.** So it always ends, also with one that
+  crashes whoever gets it. It isn't given back to a slow one either. "Try again"
+  begins a new round. An answer only counts if it comes from the one that has the
+  recording now, so a late one changes nothing.
+- **Only whoever made a recording passes it on.** A computer that is asked by
+  another one does it itself, whatever its own list says. Otherwise two could send
+  it back and forth.
+- **On but stuck:** while another one is certainly there, the wait for the text is
+  shorter. It ends 20 seconds after the computer was asked or 8 seconds after the
+  end of the recording, whichever is later, plus three times as long as the work
+  should take, plus a tenth of the recording's length.
+  - 20 seconds load even a big model from a slow disk. Loading begins when someone
+    starts to speak, so after a longer dictation it's long over. Then 8 seconds are
+    left for the last sound, a short queue and the answer.
+  - How long the work should take is known from the speed each computer measured
+    with its model. Three times that leaves room for a computer that is busy with
+    something else. Without a measurement it counts as fast as speaking, which is
+    slow for Yappr, and nothing counts as slower than 0.3 times that.
+  - The tenth is for a network that carries sound only ten times as fast as it's
+    spoken.
+  - For 10 seconds of speech and a computer that is 20 times as fast, that is 13 to
+    23 seconds instead of 160. Without a measurement it's 41 to 51.
+  - If nobody else is there, nothing is won by giving up, and the long wait stays.
+  - The next dictation asks the stuck one again. It may have been stuck only once,
+    and remembering it would keep a good computer out without anyone knowing why.
+- **The old settings stay right.** Yappr up to 1.4 only knows `transcribe_on` and
+  `step_in`. Both are still written, from the list: its first entry, and whether
+  this computer is in it. An older version leaves the list out when it saves, and
+  then the next update makes it from the two again. So what was changed last
+  counts, whichever version did it.
+- An empty list means this computer. That is how someone without another computer
+  had `step_in` off.
+- A computer that is added is the first choice, as before. One that is used again
+  goes to the end, but before this computer if that is the last resort.
 
 ## Phone
 
@@ -209,12 +250,17 @@ They are in the git history before 1.0. `data/` is untouched.
   process and share one connection to each computer.
 - **The phone is connected to all its computers at once** while it's in use. So it
   knows who is there and doesn't have to wait for one that is off.
-- **Any computer may transcribe, only the chosen one types.** If the chosen one is
-  off, has no model or fails, the next one gets the whole recording. Text for a
-  cursor never goes to another computer, because someone else may sit there. It's
-  copied on the phone. Which cursor is meant is settled when speaking starts.
-- A computer that was just paired is the chosen one. If the chosen one is
-  forgotten, text stays on the phone until someone chooses another.
+- **Any computer may transcribe, only the chosen one types.** Who transcribes is a
+  list as on the desktop, and choosing a cursor doesn't change it: the quick
+  computer stays first, wherever the text goes. Text for a cursor never goes to
+  another computer, because someone else may sit there. It's copied on the phone.
+  Which cursor is meant is settled when speaking starts.
+- Before there was a list, the chosen computer was asked first and then the others
+  as they were paired. That is what the list starts with.
+- A computer that was just paired is the chosen one, and first in the list. If the
+  chosen one is forgotten, text stays on the phone until someone chooses another.
+  If the last one in the list is forgotten, the others are used although they were
+  left out. That is better than nobody.
 - **A second tap on stop does nothing.** It used to throw the dictation away, and
   fingers do tap twice. In the bubble only holding it does that, and longer than
   it takes to start. In the app the cross isn't next to the button: it appeared

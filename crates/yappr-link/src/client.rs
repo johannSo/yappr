@@ -113,6 +113,8 @@ enum Order {
     Transcribe(Request),
     Manage(Manage),
     Insert(String, PutAnswer),
+    /// Connect now instead of at the next attempt.
+    Connect,
     Stop,
 }
 
@@ -197,6 +199,11 @@ impl Remote {
 
     pub fn manage(&self, what: Manage) {
         let _ = self.orders.send(Order::Manage(what));
+    }
+
+    /// Looks right away whether a computer that was off is back.
+    pub fn connect_now(&self) {
+        let _ = self.orders.send(Order::Connect);
     }
 
     /// Puts text at the other computer's cursor, at most once. Without a
@@ -325,7 +332,7 @@ async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<Order>) {
                 result = &mut connecting => break result,
                 order = inbox.recv() => match order {
                     Some(Order::Transcribe(request)) => pending.push(Pending::new(request)),
-                    Some(Order::Manage(_)) => {}
+                    Some(Order::Manage(_) | Order::Connect) => {}
                     Some(Order::Insert(_, answer)) => answer(Put::NotSent),
                     Some(Order::Stop) | None => return give_up(pending),
                 },
@@ -376,6 +383,7 @@ async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<Order>) {
                     tokio::select! {
                         order = inbox.recv() => match order {
                             Some(Order::Transcribe(request)) => pending.push(Pending::new(request)),
+                            Some(Order::Connect) => break,
                             Some(Order::Manage(_)) => {}
                             Some(Order::Insert(_, answer)) => answer(Put::NotSent),
                             Some(Order::Stop) | None => return give_up(pending),
@@ -651,6 +659,7 @@ async fn session(
                     }
                 }
                 Some(Order::Manage(what)) => send(&mut socket, &ToServer::Manage(what)).await,
+                Some(Order::Connect) => Ok(()),
                 Some(Order::Insert(text, answer)) => {
                     let id = u64::from_le_bytes(random());
                     let until = Instant::now() + TYPING_TIME;

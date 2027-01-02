@@ -20,6 +20,7 @@ use yappr_core::{
         identity::{Server, Servers, about_this_computer},
         protocol::{Credentials, Kind},
     },
+    order::Who,
     paths::Paths,
     recorder::{Microphone, OnAudio, OnLost},
     settings::Settings,
@@ -300,7 +301,7 @@ fn a_computer_that_is_forgotten_while_someone_speaks_loses_nothing() {
                 words,
                 || Outcome::Inserted,
                 |s| {
-                    s.computers.transcribe_on = Some(id.clone());
+                    s.computers.put_first(Who::Computer(id.clone()));
                 },
             );
             desk.press(&Key::Start);

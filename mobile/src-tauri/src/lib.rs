@@ -12,6 +12,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use yappr_link::{
     client::PairError,
     languages::{self, Language},
+    order::Who,
     protocol::Refusal,
 };
 use yappr_phone::{Event, Phone, Settings, Snapshot, history::Entry, taught::Word, typing::Typing};
@@ -107,6 +108,12 @@ fn choose(id: String) -> Result<()> {
 }
 
 #[tauri::command]
+fn sort(order: Vec<Who>) -> Result<()> {
+    phone()?.sort(order);
+    Ok(())
+}
+
+#[tauri::command]
 fn reconnect() -> Result<()> {
     phone()?.reconnect();
     Ok(())
@@ -115,12 +122,13 @@ fn reconnect() -> Result<()> {
 #[tauri::command]
 fn change_settings(settings: Settings) -> Result<()> {
     phone()?.change_settings(|s| {
-        // This one is only changed by `choose`. The screens may still show the
-        // one before.
-        let computer = s.computer.take();
+        // These are only changed by `choose` and `sort`. The screens may still
+        // show the ones before.
+        let (computer, order) = (s.computer.take(), s.order.take());
         let keyboard = std::mem::take(&mut s.keyboard);
         *s = Settings {
             computer,
+            order,
             ..settings
         };
         s.keyboard.keep_from(&keyboard);
@@ -230,6 +238,7 @@ pub fn run() {
             pair,
             unpair,
             choose,
+            sort,
             reconnect,
             change_settings,
             history,

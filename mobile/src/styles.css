@@ -297,6 +297,29 @@ button.row:active,
   color: var(--danger);
   background: var(--danger-soft);
 }
+/* Buttons that sort a list. */
+.moves {
+  flex: none;
+  display: flex;
+  margin-inline-end: -6px;
+}
+.moves button {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 44px;
+  border-radius: 20px;
+  color: var(--ink-2);
+}
+.moves button:active {
+  background: var(--hover);
+}
+.moves button:disabled {
+  opacity: 0.3;
+}
+.moves .turned .icon {
+  transform: rotate(180deg);
+}
 
 .button {
   flex: none;

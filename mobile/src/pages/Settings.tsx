@@ -21,6 +21,7 @@ import {
   type Computer,
   type Snapshot,
 } from "../phone";
+import { Order, orderOf } from "./Order";
 
 const LINKS = {
   connecting: ["ring", "connecting"],
@@ -50,6 +51,7 @@ export const Settings = ({
   const keyboard = useSwitch("keyboard", status.keyboardEnabled, onTyping);
   const [forgetting, setForgetting] = useState<Computer | null>(null);
   const [picking, setPicking] = useState(false);
+  const [sorting, setSorting] = useState(false);
   const [spoken, setSpoken] = useState("");
   const [version, setVersion] = useState("");
   const { languages } = now.settings;
@@ -57,6 +59,9 @@ export const Settings = ({
   useEffect(() => void getVersion().then(setVersion), []);
   const far = transcriberOf(now) ?? chosen;
 
+  if (sorting) {
+    return <Order now={now} onBack={() => setSorting(false)} />;
+  }
   if (picking) {
     return (
       <Page
@@ -113,6 +118,16 @@ export const Settings = ({
             }
           />
         ))}
+        {now.computers.length > 1 && (
+          <Row
+            title="Transcribe on"
+            below={orderOf(now)
+              .map((c) => c.name)
+              .join(", then ")}
+            right={<Icon name="forward" size={24} />}
+            onClick={() => setSorting(true)}
+          />
+        )}
         <Row
           left={<Round name="scan" />}
           title="Add a computer"

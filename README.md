@@ -300,9 +300,14 @@ On the laptop, with the code from the desktop:
 yappr pair yappr:…
 ```
 
-If the desktop is off, the laptop can do the work itself. "Switch to this laptop
-when desktop is off" turns that on, and it needs a model of its own. Without
-one, the recording stays in your History with "Try again".
+**If one is off, the next one does it.** "Transcribe on" on the Computers page
+lists who does the work, the first choice first. Move them with the arrows, for
+example the desktop, then a mini PC, then this laptop. Each needs a model of its
+own. If one is off, has no model, has too much to do or fails, the next one gets
+the whole recording, and the pill says which one it is. The first choice is used
+again as soon as it's back. "Don't use it" in the menu next to the arrows leaves
+one out. If none of them can, the recording stays in your History with "Try
+again".
 
 **Sharing without logging in.** Yappr's service normally runs while you're
 logged in. To let it start with the computer:
@@ -355,9 +360,10 @@ instead. The cross above the button throws a recording away.
 **With several computers**, such as one at your desk and one at the TV, pair each
 of them: in the app's Settings, under "Your computers", tap "Add a computer". All
 of them are then at the top of the Dictation page, and the text goes to the one
-you choose there. That one also turns your speech into text. While it's off or
-has no model, another one does that instead. It never types for it: text for a
-computer that's off is copied on the phone.
+you choose there. Which of them turns your speech into text is another question:
+"Transcribe on" in the app's Settings lists them, and if the first one can't, the
+next one does it. That one never types for it: text for a computer that's off is
+copied on the phone.
 
 **In other apps on the phone** there are two ways, and the app helps you turn
 them on:

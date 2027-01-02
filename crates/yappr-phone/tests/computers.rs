@@ -175,9 +175,10 @@ fn text_goes_to_the_cursor_that_was_chosen_when_speaking_began() {
     assert_eq!(there(end(&home.events, id)).0, "tv");
     assert_eq!(home.typed(), (vec![], [words(), words()].concat()));
 
+    // Whoever transcribes stays the same.
     let (name, how, _) = there(home.dictate(To::Computer));
     assert_eq!((name.as_str(), how), ("desktop", Ended::Typed));
-    assert_eq!(home.typed().0, ["Heard by desktop"]);
+    assert_eq!(home.typed().0, words());
     assert_eq!(home.typed().1.len(), 2);
     assert_eq!(home.phone.history()[0].typed_on.as_deref(), Some("desktop"));
 }

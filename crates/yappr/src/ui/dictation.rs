@@ -4,11 +4,12 @@ use super::{
     history::{describe_problem, nothing},
     main_window::{Main, Page},
     menu::Place,
+    order::titled,
     parts::{self, Face, Icon, face, heading, icon_button, text},
     theme::Theme,
 };
 use gpui_kit::{prelude::*, *};
-use yappr_core::{clock, history::Entry, settings::Press, view::Phase};
+use yappr_core::{clock, history::Entry, net::client::Link, settings::Press, view::Phase};
 
 impl Main {
     pub fn render_dictation(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -93,12 +94,17 @@ impl Main {
                 t,
             ));
         }
-        let remote = v.chosen().filter(|_| v.is_stepping_in())?;
-        let name = &remote.about.name;
+        let other = v.name(&v.stepping_in()?);
+        let first = v.order().into_iter().next()?;
+        let name = titled(v, &first);
+        let (why, when) = match v.computer(&first).map(|r| r.link) {
+            Some(Link::Connected) | None => ("has no model", "has one"),
+            _ => ("is off", "answers"),
+        };
         Some(card(
             Face::Upset,
-            &format!("{name} is off, so this {} takes over", v.noun()),
-            format!("Yappr goes back to {name} as soon as it answers"),
+            &format!("{name} {why}, so {other} takes over"),
+            format!("Yappr goes back to {} as soon as it {when}", v.name(&first)),
             t,
         ))
     }

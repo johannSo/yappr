@@ -61,8 +61,14 @@ automatic tests.
 - [ ] Pair them over your real Wi-Fi and dictate on the laptop.
 - [ ] How long from letting go to the text? Try a short and a long sentence.
 - [ ] Close the laptop, wait a minute, open it and dictate straight away.
-- [ ] Turn the desktop off and dictate, once with "Switch to this laptop" on and
-      once with it off.
+- [ ] Turn the desktop off and dictate, once with this laptop under "Transcribe on"
+      and once without it.
+- [ ] With a third computer: sort them with the mouse, and with Tab and Enter. Turn
+      one after the other off and dictate. The pill says who does it. Turn them on
+      again: the first one is used without a restart.
+- [ ] Suspend the desktop in the middle of a sentence. The next one writes all of it.
+- [ ] Stop Yappr on the desktop with `pkill -STOP yappr` and dictate, then go on with
+      `pkill -CONT yappr`. The text arrives once.
 - [ ] Turn Wi-Fi off in the middle of a sentence.
 - [ ] Restart the desktop without logging in, with `loginctl enable-linger` on.
       The laptop connects.
@@ -107,6 +113,8 @@ automatic tests.
       The text arrives, and nothing new is recorded.
 - [ ] Pair a second computer. Choose each and speak. Then turn the chosen one off:
       the text is on the phone's clipboard, and nothing is typed on the other.
+- [ ] Sort them under "Transcribe on" in the app's Settings, and turn the first one
+      off while you speak. The other one writes all of it.
 - [ ] Take a call while it listens.
 - [ ] Leave the phone alone for an hour, then speak straight away.
 
