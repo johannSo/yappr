@@ -16,6 +16,7 @@ use yappr_core::{
         code::Code,
         identity::{Clients, Identity},
         protocol::{About, Inserted, Kind, Manage, Status, Typing},
+        reach::Reach,
         server::{Host, InsertAnswer, Server},
     },
     worker::{
@@ -113,6 +114,7 @@ impl Computer {
                 kind: Kind::Computer,
             },
             self.port,
+            Reach::default(),
             self.desk.clone(),
             self.status.subscribe(),
         ));

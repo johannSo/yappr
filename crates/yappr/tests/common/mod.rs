@@ -239,13 +239,22 @@ impl Computer {
     }
 
     pub fn start(&mut self) -> &mut Self {
+        self.start_with(&["--background"])
+    }
+
+    /// The same as the only thing it does, as in the container.
+    pub fn serve(&mut self) -> &mut Self {
+        self.start_with(&["serve", "--foreground"])
+    }
+
+    fn start_with(&mut self, args: &[&str]) -> &mut Self {
         let log = fs::File::options()
             .create(true)
             .append(true)
             .open(self.root.join("log"))
             .unwrap();
         let process = self
-            .command(&["--background"])
+            .command(args)
             .stdin(Stdio::null())
             .stdout(log.try_clone().unwrap())
             .stderr(log)
@@ -268,6 +277,14 @@ impl Computer {
             assert!(killed.unwrap().success());
             process.wait().unwrap();
         }
+    }
+
+    /// Asks nicely, as `docker stop` does.
+    pub fn terminate(&mut self) -> bool {
+        let process = self.process.as_ref().unwrap().id().to_string();
+        let asked = Command::new("kill").args(["-TERM", &process]).status();
+        assert!(asked.unwrap().success());
+        self.wait_for_exit()
     }
 
     pub fn wait_for_exit(&mut self) -> bool {

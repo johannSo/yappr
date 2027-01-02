@@ -7,6 +7,7 @@ use crate::{
     net::{
         identity::now,
         protocol::{Manage, Update, UpdateProblem},
+        reach,
     },
     paths::{Paths, write_private},
     update::{
@@ -454,6 +455,11 @@ impl Hub {
     /// Someone clicked "Update" or "Retry". Says which version it will be, or
     /// why nothing happens.
     pub(super) fn update_everything(&mut self) -> Result<Version, &'static str> {
+        if self.updating.updater.is_none() && reach::in_container() {
+            return Err(
+                "Yappr doesn't update itself in a container; get the new image, and start a new container with the same volume",
+            );
+        }
         if self.updating.updater.is_none() {
             return Err("this Yappr doesn't update itself; use what you installed it with");
         }

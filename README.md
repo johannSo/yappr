@@ -28,6 +28,7 @@ layer-shell and virtual-keyboard support, such as Sway, should work too. So does
 - [Names and jargon](#names-and-jargon)
 - [Using a second computer](#using-a-second-computer)
 - [Using your phone](#using-your-phone)
+- [As a server in a container](#as-a-server-in-a-container)
 - [Updates](#updates)
 - [Coming from the old Yappr](#coming-from-the-old-yappr)
 - [Coming from Handy](#coming-from-handy)
@@ -41,7 +42,8 @@ layer-shell and virtual-keyboard support, such as Sway, should work too. So does
 You need a 64-bit x86 processor with SSE4.2, which is every one since about
 2009, and PipeWire. A graphics card with Vulkan makes it faster but isn't
 needed. Installing takes the same steps on every computer. There is no
-separate server version.
+separate server version. A home server can also run it
+[in a container](#as-a-server-in-a-container).
 
 Choose one of these. All files are in the
 [releases](https://github.com/johannSo/yappr/releases).
@@ -427,6 +429,99 @@ If no computer is on, the recording stays in the phone's History with "Try
 again". Away from home it works through a VPN. The app doesn't update itself:
 install the new APK over the old one.
 
+## As a server in a container
+
+For a home server or another computer without a screen. Yappr then only turns
+speech into text for your other computers and phones. You need Docker or Podman
+and a 64-bit x86 processor. With Podman, write `podman` instead of `docker`.
+
+Start it with the name and the address this computer has in your home network:
+
+```bash
+docker run -d --name yappr --restart unless-stopped \
+  --hostname "$(uname -n)" -e YAPPR_ADDRESS=192.168.1.20 \
+  -p 7411:7411 -v yappr:/data \
+  --read-only --cap-drop ALL --security-opt no-new-privileges \
+  ghcr.io/vectrumcc/yappr
+```
+
+Download a [model](#choosing-a-model). The first one is used from then on:
+
+```bash
+docker exec yappr yappr models list --all
+```
+
+```bash
+docker exec -t yappr yappr models install parakeet-tdt-0.6b-v3
+```
+
+Then get a code for each computer or phone. `--qr` also shows it as a picture
+that the phone can scan:
+
+```bash
+docker exec yappr yappr pair --qr
+```
+
+Everything after that is the same as with [a second
+computer](#using-a-second-computer) and [the phone](#using-your-phone). A paired
+computer can also add and choose the server's models on its Models page.
+
+**With a compose file.** Get
+[compose.yaml](packaging/container/compose.yaml), write the address into a file
+called `.env` next to it, and start it:
+
+```bash
+echo YAPPR_ADDRESS=192.168.1.20 > .env
+```
+
+```bash
+docker compose up -d
+```
+
+The other computers then call it `home-server`. `YAPPR_NAME` in the same file
+changes that.
+
+**The address** goes into the code, because Yappr can't see from inside the
+container how others reach it. Let your router always give this computer the same
+one. Several are possible, with commas between them, such as one for your VPN. If
+port 7411 is taken, use another one outside and say so:
+`-p 8000:7411 -e YAPPR_ADDRESS=192.168.1.20:8000`. With `--network host` instead of
+`-p`, Yappr finds its addresses by itself, and `YAPPR_ADDRESS` isn't needed.
+
+**Only for your home network or a VPN.** TCP port 7411 has to be open there. The
+connection is encrypted and only paired devices get in, but don't forward the port on
+your router and don't open it to the internet. Docker opens it even if `ufw` says no.
+On a server that is also reachable from the internet, publish it only at home, with
+`-p 192.168.1.20:7411:7411`.
+
+**Graphics card.** It works without one, and large models are faster with one. For a
+card from AMD or Intel, add this:
+
+```bash
+--device /dev/dri --group-add "$(getent group render | cut -d: -f3)"
+```
+
+Podman without root needs `--group-add keep-groups` instead. NVIDIA needs its driver
+and the [NVIDIA Container
+Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
+on the computer, and `--gpus all -e NVIDIA_DRIVER_CAPABILITIES=graphics`.
+
+**Updating.** Yappr doesn't update itself in a container. Get the new image, remove
+the container and start it again as above. Settings, paired devices and models are in
+the volume `yappr`, so nobody has to pair again. Keep it to yourself: whoever has
+it can pretend to be this computer.
+
+```bash
+docker pull ghcr.io/vectrumcc/yappr && docker stop yappr && docker rm yappr
+```
+
+With the compose file, `docker compose pull && docker compose up -d` does all of
+that.
+
+**When something is wrong,** `docker logs yappr` says what. It never contains what
+someone said, or a code. `docker ps` shows whether the server is healthy, which
+means that others can connect, and `docker exec yappr yappr status` says more.
+
 ## Updates
 
 Yappr looks for a new version once a day and downloads it. "Update" in the
@@ -486,6 +581,7 @@ yappr stop               stop and insert the text
 yappr toggle             start or stop
 yappr cancel             throw the recording away
 yappr status             what Yappr is doing
+  --shared               whether others can use this computer right now
 yappr transcribe FILE    print what is said in a WAV file
   --model ID             with this model
 yappr models             the installed models
@@ -494,7 +590,9 @@ yappr models             the installed models
   remove ID              delete one
   use ID                 transcribe with this one
 yappr serve              let your other computers use this one
+  --foreground           and do nothing else, until it is stopped
 yappr pair               print a code for another computer
+  --qr                   and as a picture, for a phone
 yappr pair CODE          use the computer this code comes from; with - instead
                          of the code, it is read from the input
 yappr clients            the computers that may use this one
@@ -595,6 +693,12 @@ To leave out Vulkan and everything it needs:
 
 ```bash
 cargo build --release --workspace --no-default-features
+```
+
+The container image, with nothing but Docker or Podman installed:
+
+```bash
+docker build -f packaging/container/Dockerfile -t yappr .
 ```
 
 The phone app is a project of its own, see [mobile/README.md](mobile/README.md).

@@ -5,6 +5,7 @@ use super::{
     code::Code,
     identity::{Clients, Identity, Servers},
     protocol::{About, Inserted, Kind, Manage, Refusal, Status, Typing},
+    reach::Reach,
     server::{Host, InsertAnswer, Server},
 };
 use crate::{
@@ -60,6 +61,7 @@ struct Desktop {
     server: Option<Server>,
     log: Arc<Mutex<Vec<String>>>,
     port: u16,
+    reach: Reach,
 }
 
 fn about(name: &str) -> About {
@@ -71,6 +73,10 @@ fn about(name: &str) -> About {
 
 impl Desktop {
     fn new(text: &str, takes: u64) -> Self {
+        Self::at(Reach::default(), text, takes)
+    }
+
+    fn at(reach: Reach, text: &str, takes: u64) -> Self {
         let engine = Fixed::new(text, Duration::from_millis(takes));
         let log = engine.log.clone();
         let worker = Worker::start(always(engine), Some("m".into()), Duration::from_secs(60));
@@ -86,6 +92,7 @@ impl Desktop {
             server: None,
             log,
             port: 0,
+            reach,
         };
         desktop.turn_on();
         desktop
@@ -99,6 +106,7 @@ impl Desktop {
             clients,
             about("desktop"),
             self.port,
+            self.reach.clone(),
             self.desk.clone(),
             self.status.subscribe(),
         ));
@@ -277,6 +285,27 @@ fn a_code_has_the_addresses_of_the_network_it_is_in_now() {
     assert!(at(&[]).is_none());
     // Coming back doesn't make a new one either.
     assert_eq!(at(HOME).unwrap().0, home);
+}
+
+#[test]
+fn behind_another_port_devices_learn_the_way_from_outside() {
+    let reach = Reach::Told {
+        addresses: HOME.to_vec(),
+        port: Some(8000),
+    };
+    let desktop = Desktop::at(reach, "hi", 0);
+    let (code, _) = desktop.server().code().unwrap();
+    assert_eq!(code.addresses, ["192.168.1.20:8000"]);
+    let known = desktop.pair(desktop.port).unwrap().addresses;
+    assert!(known.contains(&"192.168.1.20:8000".to_owned()), "{known:?}");
+    assert!(
+        known.contains(&"desktop.local:8000".to_owned()),
+        "{known:?}"
+    );
+    // Nothing from inside, except the way this test came.
+    let inside = format!(":{}", desktop.port);
+    let inside: Vec<_> = known.iter().filter(|a| a.ends_with(&inside)).collect();
+    assert_eq!(inside, [&format!("127.0.0.1:{}", desktop.port)]);
 }
 
 #[test]

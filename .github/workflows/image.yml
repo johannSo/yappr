@@ -1,0 +1,33 @@
+# Once a release is published, `latest` means its container image. Until then
+# only the version's own tag leads to it, and nobody gets it by accident.
+
+name: image
+
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  latest:
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Point latest to it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          newest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          [ "$newest" = "$TAG" ] || { echo "$newest is newer than $TAG"; exit 0; }
+          # The registry only takes lower case.
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker pull "$image:${TAG#v}"
+          docker tag "$image:${TAG#v}" "$image:latest"
+          docker push "$image:latest"

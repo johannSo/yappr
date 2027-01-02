@@ -1,5 +1,6 @@
-use crate::{background, fakes};
+use crate::{background, fakes, serving};
 use anyhow::{Context, Result, bail};
+use qrcode::{EcLevel, QrCode, render::unicode::Dense1x2};
 use std::{
     io::{IsTerminal, Write},
     path::Path,
@@ -12,6 +13,7 @@ use yappr_core::{
     download::Store,
     engine::{self, CancelToken, LocalEngine},
     ipc::{self, Command},
+    net::reach,
     paths::Paths,
     service, settings,
     worker::{Engine as _, Problem, Speeds},
@@ -36,6 +38,7 @@ yappr stop               stop and insert the text
 yappr toggle             start or stop
 yappr cancel             throw the recording away
 yappr status             what Yappr is doing
+  --shared               whether others can use this computer right now
 yappr transcribe FILE    print what is said in a WAV file
   --model ID             with this model
 yappr models             the installed models
@@ -44,7 +47,9 @@ yappr models             the installed models
   remove ID              delete one
   use ID                 transcribe with this one
 yappr serve              let your other computers use this one
+  --foreground           and do nothing else, until it is stopped
 yappr pair               print a code for another computer
+  --qr                   and as a picture, for a phone
 yappr pair CODE          use the computer this code comes from; with - instead
                          of the code, it is read from the input
 yappr clients            the computers that may use this one
@@ -77,6 +82,7 @@ fn dispatch(args: &[&str]) -> Result<()> {
         ["toggle" | "--toggle"] => tell(&Command::Toggle),
         ["cancel" | "--cancel"] => tell(&Command::Cancel),
         ["status"] => tell(&Command::Status),
+        ["status", "--shared"] => tell(&Command::Shared),
         ["update"] => tell(&Command::Update),
         ["quit"] => tell(&Command::Quit),
         ["transcribe", file] => transcribe(Path::new(file), None),
@@ -84,7 +90,9 @@ fn dispatch(args: &[&str]) -> Result<()> {
             transcribe(Path::new(file), Some(id))
         }
         ["models"] | ["models", "list"] => {
-            if ask(&Command::Models)?.is_none() {
+            if let Some(answer) = ask(&Command::Models)? {
+                show(&answer);
+            } else {
                 let store = store(&Paths::from_env()?);
                 let installed = store.installed(catalog());
                 installed.iter().for_each(|m| say!("{}", m.id));
@@ -114,7 +122,16 @@ fn dispatch(args: &[&str]) -> Result<()> {
         ["models", "remove", id] => tell_running(&Command::Remove { model: model(id) }),
         ["models", "use", id] => tell_running(&Command::Use { model: model(id) }),
         ["serve"] => tell_running(&Command::Serve),
+        ["serve", "--foreground"] => serving::run(),
         ["pair"] => tell_running(&Command::Pair),
+        ["pair", "--qr"] => {
+            let answer = ask_running(&Command::Pair)?;
+            if let Some(picture) = answer.lines().next().and_then(picture) {
+                say!("{picture}");
+            }
+            say!("{answer}");
+            Ok(())
+        }
         // Without showing the code to everyone who can list processes.
         ["pair", "-"] => {
             let mut code = String::new();
@@ -143,8 +160,8 @@ fn dispatch(args: &[&str]) -> Result<()> {
     }
 }
 
-/// Sends a command and prints the answer. `None` if Yappr isn't running.
-fn ask(command: &Command) -> Result<Option<()>> {
+/// Sends a command. `None` if Yappr isn't running.
+fn ask(command: &Command) -> Result<Option<String>> {
     let live = std::io::stderr().is_terminal();
     let answer = ipc::send(&Paths::from_env()?, command, |progress| {
         if live {
@@ -155,15 +172,18 @@ fn ask(command: &Command) -> Result<Option<()>> {
     if live && matches!(command, Command::Install { .. }) {
         eprintln!();
     }
-    Ok(answer?.map(|text| {
-        if !text.is_empty() {
-            say!("{text}");
-        }
-    }))
+    answer
+}
+
+fn show(answer: &str) {
+    if !answer.is_empty() {
+        say!("{answer}");
+    }
 }
 
 fn tell(command: &Command) -> Result<()> {
-    if ask(command)?.is_some() {
+    if let Some(answer) = ask(command)? {
+        show(&answer);
         return Ok(());
     }
     if std::os::unix::net::UnixStream::connect(Paths::from_env()?.old_socket()).is_ok() {
@@ -174,10 +194,17 @@ fn tell(command: &Command) -> Result<()> {
 
 /// The same for commands that are worth starting Yappr for.
 fn tell_running(command: &Command) -> Result<()> {
-    if ask(command)?.is_some() {
-        return Ok(());
+    show(&ask_running(command)?);
+    Ok(())
+}
+
+fn ask_running(command: &Command) -> Result<String> {
+    if let Some(answer) = ask(command)? {
+        return Ok(answer);
     }
-    if !service::start() {
+    // In a container it is the first program, which is either about to answer
+    // or not there at all.
+    if !reach::in_container() && !service::start() {
         // During a trial only the launcher knows which version should run.
         let program = match fakes::installed(&Paths::from_env()?) {
             Some(installed) => installed.launcher(),
@@ -194,11 +221,23 @@ fn tell_running(command: &Command) -> Result<()> {
     let started = Instant::now();
     while started.elapsed() < Duration::from_secs(10) {
         std::thread::sleep(Duration::from_millis(100));
-        if ask(command)?.is_some() {
-            return Ok(());
+        if let Some(answer) = ask(command)? {
+            return Ok(answer);
         }
     }
     bail!("Yappr didn't start")
+}
+
+/// Two squares in each character, black on white whatever the terminal looks
+/// like, because not every phone reads it the other way round.
+fn picture(code: &str) -> Option<String> {
+    let code = QrCode::with_error_correction_level(code, EcLevel::L).ok()?;
+    let squares = code.render::<Dense1x2>().build();
+    let lines: Vec<_> = squares
+        .lines()
+        .map(|line| format!("\x1b[30;107m{line}\x1b[0m"))
+        .collect();
+    Some(lines.join("\n"))
 }
 
 fn store(paths: &Paths) -> Store {

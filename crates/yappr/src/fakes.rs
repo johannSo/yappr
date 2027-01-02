@@ -25,7 +25,7 @@ use yappr_core::{
     handy::Places,
     insert::{Desktop, Inserter, Outcome, Way},
     media::{Bus, Id, News, Players, Status, Tell},
-    net::{identity::about_this_computer, protocol::Kind},
+    net::{identity::about_this_computer, protocol::Kind, reach::Reach},
     paths::Paths,
     recorder::{FileMicrophone, Microphone, SystemMicrophone},
     update::{Times, Updater, install::Installed, release::Source},
@@ -212,5 +212,6 @@ pub fn parts(paths: Paths) -> Parts {
         model_host: model_host(),
         handy: Places::from_env(),
         updater,
+        reach: Reach::default(),
     }
 }

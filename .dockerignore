@@ -1,0 +1,11 @@
+# The container image needs only this, see packaging/container/Dockerfile.
+*
+!Cargo.toml
+!Cargo.lock
+!LICENSE
+!THIRD_PARTY_NOTICES.md
+!assets
+!crates
+!packaging/container
+!scripts/stage.sh
+!dist/container

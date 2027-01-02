@@ -15,7 +15,7 @@ use yappr_core::{
     insert::{Inserter, Outcome, Way},
     ipc::{self, Command as Key, Listener},
     media,
-    net::identity::about_this_computer,
+    net::{identity::about_this_computer, reach::Reach},
     paths::Paths,
     recorder::FileMicrophone,
     subprocess,
@@ -196,6 +196,7 @@ fn the_icon_is_an_ear_then_a_brain_then_the_logo_again() {
         model_host: "http://127.0.0.1:9".into(),
         updater: None,
         handy: Places::from_env(),
+        reach: Reach::default(),
     })
     .unwrap();
     let listener = Listener::bind(&paths).unwrap().unwrap();

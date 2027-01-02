@@ -93,6 +93,29 @@ already:
 gh workflow run android.yml -f tag=v1.1.0
 ```
 
+## The container image
+
+The release workflow also makes the image from the package for Ubuntu, starts it,
+and pushes it as `ghcr.io/vectrumcc/yappr:1.1.0`, with the workflow's own token.
+Once you publish the draft, `.github/workflows/image.yml` points `latest` to it.
+Nothing waits for the image: if its job fails, the release is still complete. Run
+the failed job again from its page, and after publishing also the one of
+`image.yml`. For versions up to 1.4.0 it always fails, because they can't run in a
+container yet. A version's tag is never replaced. To do that, delete the version
+from the package first.
+
+**Once, after the first image:** GitHub may keep it private. Open the package
+`yappr` on your profile, then Package settings → Change visibility → Public. If the
+job isn't allowed to push, add this repository there under "Manage Actions access"
+with the role Write.
+
+`packaging/container/Dockerfile` describes the image, `collect.sh` next to it what
+it takes from Debian, and `scripts/try-image.sh` tries it:
+
+```bash
+scripts/try-image.sh yappr:1.1.0 1.1.0
+```
+
 ## The packages and the AppImage
 
 All of them are made from one build on Ubuntu 22.04, the oldest system they are

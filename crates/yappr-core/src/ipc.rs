@@ -26,6 +26,8 @@ pub enum Command {
     Toggle,
     Cancel,
     Status,
+    /// Whether others can use this computer right now.
+    Shared,
     Models,
     Install {
         model: String,

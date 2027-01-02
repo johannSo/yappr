@@ -292,6 +292,45 @@ They are in the git history before 1.0. `data/` is untouched.
 - A computer that is added is the first choice, as before. One that is used again
   goes to the end, but before this computer if that is the last resort.
 
+## Container
+
+- **It's the same program,** started with `yappr serve --foreground`. There is
+  still no separate server version: that would be a second build to test, and all
+  it could leave out is the window, which costs nothing while nobody opens it. The
+  image leaves out what the window and the microphone need from a system instead.
+- `serve --foreground` never looks for a desktop, doesn't update itself, and ends
+  with an error if it can't share or if another Yappr uses the same files.
+  Something that restarts it, such as Docker, then sees that. It listens for the
+  signal to stop, because the first program in a container isn't stopped by it
+  otherwise.
+- **`YAPPR_ADDRESS` says how others reach it.** With a mapped port, a container only
+  knows an address that exists on its own computer, and asking someone on the
+  internet for the right one is out of the question. Such addresses are recognised
+  by the driver of their network card, `veth`, and left out. If none is left, there
+  is no code but an explanation, because a code with a wrong address only looks as
+  if it worked. With the host's network, a macvlan or Podman's pasta, the container
+  has real addresses and uses them.
+- It takes IP addresses and no names, for the same reasons as the code, and one port
+  for all of them, because the code has room for one.
+- Paired computers also learn `name.local` and the addresses from `YAPPR_ADDRESS`
+  while connected. So the container should be called what its computer is called.
+- **Everything is in one volume,** the runtime folder too. The lock in there keeps a
+  second container away from the same files.
+- **The image has no system in it:** no shell, no package manager, only the program
+  and the libraries it's linked to, collected from Debian. `collect.sh` says which.
+  The drivers for AMD and Intel are most of its size, since AMD's needs LLVM.
+  `llvmpipe` is left out, so without a card the processor does the work.
+- It runs as user 1000, needs no capabilities and writes only to the volume.
+- The health check asks Yappr itself. A missing model doesn't count as ill, because
+  starting again wouldn't help.
+- With a mapped port, Docker or Podman may show every caller as the same address.
+  The limits per address then count for all of them together. Paired computers that
+  are connected don't notice.
+- The release builds the image from the package for Ubuntu, so it's the program
+  that was tried there. `latest` follows once the release is published. No other job
+  waits for the image. The checks for a pull request build it from the program they
+  have already compiled.
+
 ## Phone
 
 - **It started as a copy of the author's Handy-Mobile** and kept how its bubble

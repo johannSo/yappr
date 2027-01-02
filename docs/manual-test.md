@@ -128,6 +128,19 @@ automatic tests.
 - [ ] Take a call while it listens.
 - [ ] Leave the phone alone for an hour, then speak straight away.
 
+**Server in a container**
+
+- [ ] On a home server, follow the README with Docker and `-p`, pair a laptop and a
+      phone over your real Wi-Fi, and dictate with both. Scan the picture from
+      `yappr pair --qr` in the terminal.
+- [ ] The same with Podman without root, and once with `--network host`.
+- [ ] Restart the server. Laptop and phone connect again by themselves.
+- [ ] Remove the container and start a newer image with the same volume. Nobody has
+      to pair again.
+- [ ] With an AMD card and `/dev/dri`: the log says that the model is loaded on the
+      Gpu, and a long recording is faster than without.
+- [ ] The same with an NVIDIA card and the NVIDIA Container Toolkit.
+
 **Coming from the old Yappr**
 
 - [ ] Start the new one while the old one runs. It says so.

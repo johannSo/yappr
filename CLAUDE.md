@@ -22,9 +22,11 @@ cargo run -p yappr
 cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 YAPPR_TEST_MODELS=~/yappr-test-models cargo test --workspace -- --ignored  # real models, 5 GB
-cargo test -p yappr --test updates        # one of: one_computer, two_computers, phone, updates
+cargo test -p yappr --test updates        # one of: one_computer, two_computers, phone, serving, updates
 scripts/package.sh                        # dist/yappr-<version>-x86_64-linux.tar.gz
 scripts/packages.sh                       # .deb, .rpm, Arch and AppImage from that, needs nfpm
+docker build -f packaging/container/Dockerfile -t yappr .  # the server's image
+scripts/try-image.sh yappr 1.4.0          # starts it and checks what it promises
 scripts/notices.py                        # after changing a dependency
 scripts/words.py                          # word lists and emoji of the phone's keyboard
 cargo run --release -p yappr-phone --example how_well -- /tmp/sentences  # how well it types, see mobile/README.md
@@ -59,7 +61,8 @@ The first build compiles the engine (18 minutes). Install `ccache` and set
 - `handy.rs` moves in from Handy: it finds and checks models, `handy/settings.rs`
   translates settings, `app/handy.rs` is the hub's part. Handy's files are only
   read.
-- `net/`: `server.rs` and `identity.rs` (keys and who is paired). The rest is in
+- `net/`: `server.rs`, `identity.rs` (keys and who is paired) and `reach.rs` (which
+  addresses others get, also from inside a container). The rest is in
   `yappr-link`: `protocol.rs` (messages), `code.rs` (pairing codes), `client.rs`.
 - `update/`: `release.rs` (signature), `install.rs` (versions on disk),
   `run.rs` (order of an update). `packaging/launcher.sh` belongs to it.
@@ -68,6 +71,7 @@ The first build compiles the engine (18 minutes). Install `ccache` and set
   Hyprland lines.
 
 `crates/yappr`, the program: `cli.rs`, `background.rs` (start and restart),
+`serving.rs` (only sharing, as in the container, see `packaging/container`),
 `session.rs` (finds the desktop), `fakes.rs` (what tests replace), and `ui/`
 with a file per page. `ui/theme.rs` has every colour, `ui/parts.rs` the
 building blocks.

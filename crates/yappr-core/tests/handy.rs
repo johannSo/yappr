@@ -12,7 +12,7 @@ use yappr_core::{
     handy::{Places, Report, Stage},
     insert::{Inserter, Outcome, Way},
     media::Bus,
-    net::identity::about_this_computer,
+    net::{identity::about_this_computer, reach::Reach},
     paths::Paths,
     recorder::FileMicrophone,
     settings::{Press, Settings},
@@ -57,6 +57,7 @@ fn start(root: &Path) -> App {
         engine: Some(always(Fixed::new("words", Duration::ZERO))),
         model_host: "http://127.0.0.1:1".into(),
         updater: None,
+        reach: Reach::default(),
         handy: Places::from_env(),
     })
     .unwrap()

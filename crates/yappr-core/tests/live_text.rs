@@ -24,6 +24,7 @@ use yappr_core::{
     net::{
         identity::{Server, Servers, about_this_computer},
         protocol::{Credentials, Kind},
+        reach::Reach,
     },
     order::Who,
     paths::Paths,
@@ -209,6 +210,7 @@ impl Desk {
             model_host: "http://127.0.0.1:1".into(),
             updater: None,
             handy: Places::from_env(),
+            reach: Reach::default(),
         })
         .unwrap();
         let listener = Listener::bind(&paths).unwrap().unwrap();

@@ -4,6 +4,7 @@
 mod background;
 mod cli;
 mod fakes;
+mod serving;
 mod session;
 mod ui;
 

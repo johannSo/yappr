@@ -12,7 +12,7 @@ use yappr_core::{
     insert::{Inserter, Outcome, Way},
     ipc::{self, Command as Key, Listener},
     media::{Id, News, Players, Status, Tell},
-    net::identity::about_this_computer,
+    net::{identity::about_this_computer, reach::Reach},
     paths::Paths,
     recorder::FileMicrophone,
     worker::fake::{Fixed, always},
@@ -96,6 +96,7 @@ fn turning_it_off_or_losing_the_desktop_brings_the_music_back_at_once() {
         engine: Some(always(Fixed::new("Words.", Duration::ZERO))),
         model_host: "http://127.0.0.1:9".into(),
         updater: None,
+        reach: Reach::default(),
         handy: Places::from_env(),
     })
     .unwrap();

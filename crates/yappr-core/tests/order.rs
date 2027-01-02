@@ -27,6 +27,7 @@ use yappr_core::{
         client::{Link, pair},
         identity::{Clients, Identity, Servers},
         protocol::{About, Inserted, Kind, Machine, Manage, Status},
+        reach::Reach,
         server::{Host, InsertAnswer, Server},
     },
     order::Who,
@@ -180,6 +181,7 @@ impl Computer {
                 kind: Kind::Computer,
             },
             self.port,
+            Reach::default(),
             self.desk.clone(),
             self.status.subscribe(),
         ));
@@ -338,6 +340,7 @@ impl Laptop {
             model_host: "http://127.0.0.1:1".into(),
             updater: None,
             handy: Places::from_env(),
+            reach: Reach::default(),
         })
         .unwrap();
         let listener = Listener::bind(&paths).unwrap().unwrap();

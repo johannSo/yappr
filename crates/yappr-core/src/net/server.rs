@@ -6,11 +6,12 @@
 use super::{
     client::socket_config,
     code::{Code, SECRET},
-    identity::{Clients, Identity, addresses, random},
+    identity::{Clients, Identity, random},
     protocol::{
         About, Credentials, Inserted, Manage, PROTOCOL, Refusal, Status, ToClient, ToServer,
         Typing, compatible, decode_audio,
     },
+    reach::Reach,
     tls,
 };
 use crate::{
@@ -92,6 +93,7 @@ struct Shared {
     clients: Arc<Clients>,
     about: About,
     port: u16,
+    reach: Reach,
     host: Arc<dyn Host>,
     status: watch::Receiver<Status>,
     code: Mutex<Option<OpenCode>>,
@@ -168,6 +170,7 @@ impl Server {
         clients: Arc<Clients>,
         about: About,
         port: u16,
+        reach: Reach,
         host: Arc<dyn Host>,
         status: watch::Receiver<Status>,
     ) -> Result<Self> {
@@ -185,6 +188,7 @@ impl Server {
             clients,
             about,
             port: listener.local_addr()?.port(),
+            reach,
             host,
             status,
             code: Mutex::default(),
@@ -203,6 +207,11 @@ impl Server {
         self.shared.port
     }
 
+    /// Whether it still answers when someone calls.
+    pub fn is_open(&self) -> bool {
+        !self.accepting.is_finished()
+    }
+
     /// Whether a client is in the middle of a dictation.
     pub fn is_busy(&self) -> bool {
         Arc::strong_count(&self.shared.working) > 1
@@ -211,7 +220,7 @@ impl Server {
     /// The current pairing code and the time it has left. Makes a new one if
     /// the last one was used or is too old. There is none without a network.
     pub fn code(&self) -> Option<(Code, Duration)> {
-        self.code_for(&addresses())
+        self.code_for(&self.shared.reach.addresses())
     }
 
     /// The same with these addresses instead of those this computer has.
@@ -226,7 +235,8 @@ impl Server {
         // Made again each time: this computer may be in another network by now,
         // and the old addresses would lead nowhere.
         let fingerprint = self.shared.identity.fingerprint();
-        let code = Code::new(addresses, self.shared.port, &fingerprint, secret)?;
+        let port = self.shared.reach.port(self.shared.port);
+        let code = Code::new(addresses, port, &fingerprint, secret)?;
         *open = Some(OpenCode {
             code: code.clone(),
             expires,
@@ -425,15 +435,15 @@ async fn sign_in(socket: &mut Socket, ip: IpAddr, shared: &Shared) -> Result<Str
     };
     // Pairing only needs addresses. Afterwards the name helps to find this
     // computer again when the router gave it another one.
+    let addresses = shared.reach.addresses();
     let hosts = [format!("{}.local", shared.about.name)]
         .into_iter()
-        .chain(addresses().into_iter().map(|a| a.to_string()));
+        .chain(addresses.iter().map(IpAddr::to_string));
+    let port = shared.reach.port(shared.port);
     let welcome = ToClient::Welcome {
         server: shared.identity.id.clone(),
         about: shared.about.clone(),
-        addresses: hosts
-            .map(|h| super::code::address(&h, shared.port))
-            .collect(),
+        addresses: hosts.map(|h| super::code::address(&h, port)).collect(),
         credentials,
     };
     send(socket, &welcome).await?;
