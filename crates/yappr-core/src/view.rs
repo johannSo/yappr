@@ -11,16 +11,17 @@ use crate::{
     },
     recommend::Machine,
     settings::{Press, Settings},
-    worker::Problem,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use yappr_link::order::{self, Able, Who};
 
 /// A short line in the overlay.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Notice {
-    /// The other computer is off, so this one does it.
-    UsingThis,
+    /// The first choice can't, so this computer does it, or the one with this
+    /// name.
+    Using(Option<String>),
     /// Nothing could be transcribed. The recording is in the history.
     Failed {
         entry: i64,
@@ -53,6 +54,14 @@ impl Remote {
 
     pub fn is_connected(&self) -> bool {
         self.link == Link::Connected
+    }
+
+    pub fn able(&self) -> Able {
+        order::able(self.link, &self.status)
+    }
+
+    fn speed(&self) -> Option<f64> {
+        order::speed(&self.status)
     }
 }
 
@@ -195,10 +204,70 @@ impl View {
         self.about.kind == Kind::Laptop
     }
 
-    /// The other computer that should transcribe, if there is one.
+    /// Who transcribes, the first choice first. There is always someone.
+    pub fn order(&self) -> Vec<Who> {
+        let mut order = self.settings.computers.order.clone();
+        order.retain(|w| *w == Who::Here || self.computer(w).is_some());
+        if order.is_empty() {
+            order.push(Who::Here);
+        }
+        order
+    }
+
+    pub fn computer(&self, who: &Who) -> Option<&Remote> {
+        let id = who.computer()?;
+        self.remotes.iter().find(|r| r.id == id)
+    }
+
+    /// The other computer that should transcribe, if it's the first choice.
     pub fn chosen(&self) -> Option<&Remote> {
-        let id = self.settings.computers.transcribe_on.as_ref()?;
-        self.remotes.iter().find(|r| r.id == *id)
+        self.computer(self.order().first()?)
+    }
+
+    pub fn able(&self, who: &Who) -> Able {
+        match (who, self.computer(who)) {
+            (Who::Here, _) if self.works_alone() => Able::Yes,
+            (_, Some(remote)) => remote.able(),
+            _ => Able::No,
+        }
+    }
+
+    /// Who would transcribe right now.
+    pub fn transcriber(&self) -> Who {
+        let order = self.order();
+        let first = order::first(&order, |w| self.able(w));
+        first.cloned().unwrap_or(Who::Here)
+    }
+
+    /// Who fills in for the first choice, if that one can't transcribe.
+    pub fn stepping_in(&self) -> Option<Who> {
+        let who = self.transcriber();
+        (Some(&who) != self.order().first() && self.able(&who) > Able::Off).then_some(who)
+    }
+
+    /// The other computer that works for this one right now, or should.
+    pub fn partner(&self) -> Option<&Remote> {
+        let stepping_in = self.stepping_in();
+        let other = stepping_in.as_ref().and_then(|w| self.computer(w));
+        other.or_else(|| self.chosen())
+    }
+
+    /// "desktop" or "this laptop".
+    pub fn name(&self, who: &Who) -> String {
+        match (who, self.computer(who)) {
+            (_, Some(remote)) => remote.about.name.clone(),
+            (Who::Here, _) => format!("this {}", self.noun()),
+            _ => "the other computer".to_owned(),
+        }
+    }
+
+    /// Seconds of speech per second, if that was ever measured.
+    pub fn speed(&self, who: &Who) -> Option<f64> {
+        if let Some(remote) = self.computer(who) {
+            return remote.speed();
+        }
+        let measured = &self.machine.as_ref()?.measured;
+        measured.get(self.settings.model.as_ref()?).copied()
     }
 
     /// Whether this computer can transcribe by itself.
@@ -209,24 +278,9 @@ impl View {
             .is_some_and(|m| self.installed.contains(m))
     }
 
-    /// This computer fills in for one that can't be reached.
-    pub fn is_stepping_in(&self) -> bool {
-        self.settings.computers.step_in
-            && self.works_alone()
-            && self
-                .chosen()
-                .is_some_and(|r| !matches!(r.link, Link::Connected | Link::Connecting))
-    }
-
     pub fn download(&self, model: &str) -> Option<&Download> {
         self.downloads.iter().find(|d| d.model == model)
     }
-}
-
-/// Said about a recording that has no text: "desktop didn't answer".
-pub fn explain(problem: &Problem, remote: Option<&str>, noun: &str) -> String {
-    let here = format!("this {noun}");
-    problem.explain(remote.unwrap_or(&here))
 }
 
 /// A model's name, or its id if a newer Yappr knows more than this one.

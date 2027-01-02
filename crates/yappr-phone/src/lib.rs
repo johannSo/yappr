@@ -5,6 +5,7 @@
 //! No text is ever logged.
 
 pub mod history;
+mod order;
 pub mod taught;
 pub mod typing;
 
@@ -16,7 +17,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use taught::{Taught, Word};
 use typing::KeyboardSettings;
@@ -24,6 +25,7 @@ use yappr_link::{
     client::{self, Link, PairError, Put, Remote, View},
     files::write_private,
     levels::Levels,
+    order::{Round, Who},
     paired::{Server, Servers},
     protocol::{About, Inserted, Kind, Refusal, Typing},
     recording::Recording,
@@ -66,6 +68,9 @@ pub struct Settings {
     /// The chosen computer's id, see [`Phone::choose`]. Without one, or if it's
     /// gone, it is the one paired first.
     pub computer: Option<String>,
+    /// Who transcribes, see [`Phone::sort`]. `None` is from before there was an
+    /// order.
+    pub order: Option<Vec<Who>>,
     pub setup_done: bool,
     pub keyboard: KeyboardSettings,
 }
@@ -77,6 +82,7 @@ impl Default for Settings {
             keep_history: true,
             to_computer: true,
             computer: None,
+            order: None,
             setup_done: false,
             keyboard: KeyboardSettings::default(),
         }
@@ -136,10 +142,6 @@ impl Computer {
             version: Some(status.version).filter(|v| !v.is_empty()),
         }
     }
-
-    fn can_transcribe(&self) -> bool {
-        self.link == State::Connected && !self.no_model
-    }
 }
 
 /// Everything the screens show about the computers and the settings.
@@ -149,32 +151,29 @@ pub struct Snapshot {
     pub computers: Vec<Computer>,
     /// The id of the one whose cursor is meant. Only that one ever types.
     pub chosen: Option<String>,
-    /// The id of the one that transcribes: the chosen one, or another while
-    /// that one can't.
+    /// Who transcribes, the first choice first.
+    pub order: Vec<Who>,
+    /// The id of the one that would transcribe right now: the first one that
+    /// can.
     pub transcriber: Option<String>,
+    /// The id of the one that has what is being said or written, if it was
+    /// passed on.
+    pub stepped_in: Option<String>,
     pub settings: Settings,
     pub phone: String,
 }
 
 impl Snapshot {
-    fn find(&self, id: Option<&String>) -> Option<&Computer> {
-        self.computers.iter().find(|c| Some(&c.id) == id)
+    fn find(&self, id: Option<&str>) -> Option<&Computer> {
+        self.computers.iter().find(|c| Some(c.id.as_str()) == id)
     }
 
     pub fn chosen(&self) -> Option<&Computer> {
-        self.find(self.chosen.as_ref())
+        self.find(self.chosen.as_deref())
     }
 
     pub fn transcriber(&self) -> Option<&Computer> {
-        self.find(self.transcriber.as_ref())
-    }
-
-    /// Who else can transcribe, the chosen one first.
-    fn another(&self, tried: &[String]) -> Option<&Computer> {
-        self.chosen()
-            .into_iter()
-            .chain(&self.computers)
-            .find(|c| c.can_transcribe() && !tried.contains(&c.id))
+        self.find(self.transcriber.as_deref())
     }
 }
 
@@ -252,14 +251,15 @@ struct Job {
     /// Whose cursor it is for. Stays the same if someone chooses another one
     /// meanwhile.
     target: Option<Computer>,
-    /// The ids of those who were asked for the text, the current one last.
-    asked: Vec<String>,
-    /// Why the first of them had none.
-    problem: Option<String>,
+    /// Who was asked for the text.
+    round: Round,
+    /// Since when only the text is missing.
+    finished: Option<Instant>,
+    /// Only what happens to the text is still open.
+    answered: bool,
     /// Said into a field that nothing should be remembered of.
     private: bool,
     recording: Arc<Recording>,
-    cancel: CancelToken,
     journal: Option<Journal>,
 }
 
@@ -321,7 +321,7 @@ impl Phone {
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
-        Ok(Self(Arc::new(Shared {
+        let phone = Self(Arc::new(Shared {
             dir: dir.to_owned(),
             about: About {
                 name: name.to_owned(),
@@ -343,7 +343,9 @@ impl Phone {
             words_file: Mutex::default(),
             watchers: Mutex::default(),
             levels: Levels::default(),
-        })))
+        }));
+        phone.settle_order();
+        Ok(phone)
     }
 
     /// Calls `f` for everything that happens, from another thread.
@@ -461,26 +463,21 @@ impl Phone {
             .find(|c| Some(&c.id) == wanted)
             .or(computers.first())
             .map(|c| c.id.clone());
-        let mut snapshot = Snapshot {
+        let order = self.order(inner);
+        let transcriber = yappr_link::order::first(&order, |w| inner.able(w));
+        Snapshot {
             computers,
-            transcriber: chosen.clone(),
             chosen,
+            transcriber: transcriber.and_then(Who::computer).map(str::to_owned),
+            order,
+            stepped_in: inner.stepped_in(),
             settings: inner.settings.clone(),
             phone: self.0.about.name.clone(),
-        };
-        // While it isn't known yet whether the chosen one is there, it gets
-        // the chance. Otherwise others would step in whenever the app opens.
-        if snapshot
-            .chosen()
-            .is_some_and(|c| c.link != State::Connecting)
-            && let Some(able) = snapshot.another(&[])
-        {
-            snapshot.transcriber = Some(able.id.clone());
         }
-        snapshot
     }
 
     fn tell_link(&self) {
+        self.look_at_late();
         self.share_words();
         self.tell(Event::Link(Box::new(self.snapshot())));
     }
@@ -541,7 +538,7 @@ impl Phone {
     }
 
     /// Pairs with the computer a code came from, next to those there are, and
-    /// chooses it.
+    /// makes it the first choice for everything.
     pub fn pair(&self, code: &str) -> Result<(), PairError> {
         let paired = client::pair(code, self.0.about.clone());
         let server = self.0.runtime.block_on(paired)?;
@@ -551,7 +548,13 @@ impl Phone {
         let old = lock(&self.0.inner).remotes.remove(&id);
         drop(old);
         self.connect();
-        self.change_settings(|s| s.computer = Some(id));
+        let who = Who::Computer(id.clone());
+        self.change_settings(|s| {
+            s.computer = Some(id);
+            let order = s.order.get_or_insert_default();
+            order.retain(|w| *w != who);
+            order.insert(0, who);
+        });
         Ok(())
     }
 
@@ -570,6 +573,9 @@ impl Phone {
         }
         let others = !self.0.servers.list().is_empty();
         self.change_settings(|s| {
+            if let Some(order) = &mut s.order {
+                order.retain(|w| w.computer() != Some(id));
+            }
             if was_chosen {
                 s.computer = None;
                 // Nobody chose the cursor of the next one.
@@ -578,8 +584,7 @@ impl Phone {
         });
     }
 
-    /// Text goes to this computer's cursor from now on. It also transcribes, if
-    /// it can.
+    /// Text goes to this computer's cursor from now on, whoever transcribes.
     pub fn choose(&self, id: &str) {
         self.change_settings(|s| {
             s.computer = Some(id.to_owned());
@@ -608,7 +613,7 @@ impl Phone {
         let id = {
             let mut inner = lock(&self.0.inner);
             let now = self.look(&inner);
-            let first = now.transcriber.clone().ok_or(Cant::Unpaired)?;
+            let round = self.first_round(&inner).ok_or(Cant::Unpaired)?;
             if inner.recording.is_some() {
                 return Err(Cant::Recording);
             }
@@ -623,11 +628,11 @@ impl Phone {
                     place,
                     to,
                     target: now.chosen().filter(|_| to == To::Computer).cloned(),
-                    asked: vec![first],
-                    problem: None,
+                    round,
+                    finished: None,
+                    answered: false,
                     private,
                     recording: Recording::new(),
-                    cancel: CancelToken::new(),
                     journal: Some(journal),
                 },
             );
@@ -652,14 +657,15 @@ impl Phone {
                 Place::Keyboard => settings.keyboard.spoken(&settings.languages),
                 _ => typing::listen_for(&settings.languages),
             };
-            let phone = self.clone();
+            let (phone, token) = (self.clone(), job.round.token().clone());
             let request = Request {
                 recording: job.recording.clone(),
                 languages,
-                cancel: job.cancel.clone(),
-                answer: Box::new(move |answer| phone.answered(id, answer)),
+                cancel: token.clone(),
+                answer: Box::new(move |answer| phone.answered(id, &token, answer)),
             };
-            let remote = job.asked.last().and_then(|id| inner.remotes.get(id));
+            let remote = job.round.who().computer();
+            let remote = remote.and_then(|id| inner.remotes.get(id));
             (remote.cloned(), request)
         };
         match remote {
@@ -708,6 +714,7 @@ impl Phone {
                 return;
             };
             job.journal = None;
+            job.finished = Some(Instant::now());
             let (recording, place) = (job.recording.clone(), job.place);
             saved(inner.history.complete(id, &recording));
             (recording, place)
@@ -721,6 +728,7 @@ impl Phone {
             });
         } else {
             recording.finish();
+            self.mind(id);
         }
     }
 
@@ -740,40 +748,51 @@ impl Phone {
             }
             job
         };
-        job.cancel.cancel();
+        job.round.token().cancel();
         job.recording.finish();
         self.tell(Event::History);
     }
 
-    /// Only the first answer counts, because it takes the job away.
-    fn answered(&self, id: u64, answer: Answer) {
+    /// Only the first answer counts, and only from whoever has it now.
+    fn answered(&self, id: u64, token: &CancelToken, answer: Answer) {
+        if self.has_answer(id, token, answer) {
+            self.tell_link();
+        }
+    }
+
+    /// Whether the screens may show someone else at work now.
+    fn has_answer(&self, id: u64, token: &CancelToken, answer: Answer) -> bool {
         let mut inner = lock(&self.0.inner);
+        let current = |j: &Job| !j.answered && j.round.is_waiting_for(token);
+        if !inner.jobs.get(&id).is_some_and(current) {
+            return false;
+        }
         let Some(mut job) = inner.jobs.remove(&id) else {
-            return;
+            return false;
         };
         // Also if it says that someone cancelled it: nobody did, or the job
         // would be gone.
         if let Err(problem) = &answer {
             let now = self.look(&inner);
             let name = now
-                .find(job.asked.last())
+                .find(job.round.who().computer())
                 .map_or("the computer", |c| c.name.as_str());
-            job.problem.get_or_insert_with(|| problem.explain(name));
-            // Any of the computers may transcribe. The recording is complete
-            // here, or still growing, so another one gets all of it.
-            if *problem != Problem::TooLong
-                && let Some(other) = now.another(&job.asked)
-            {
-                job.asked.push(other.id.clone());
+            job.round.failed(problem, name);
+            // The recording is complete here, or still growing, so the next one
+            // gets all of it.
+            if let Some(next) = job.round.next(&now.order, |w| inner.able(w)) {
+                job.round.pass_on(next);
                 inner.jobs.insert(id, job);
                 drop(inner);
-                return self.ask(id);
+                self.ask(id);
+                self.mind(id);
+                return true;
             }
         }
         // If it gave up before the end, for example because the recording is
         // too long for it, the microphone has nothing left to do.
         inner.recording.take_if(|r| *r == id);
-        let place = job.place;
+        let (place, went_on) = (job.place, job.round.went_on());
         let stopped = !job.recording.is_finished();
         job.journal = None;
         let mut events = Vec::new();
@@ -783,7 +802,7 @@ impl Phone {
         let text = match answer {
             Ok(text) => text.filter(|t| !t.trim().is_empty()),
             Err(_) => {
-                let problem = job.problem.unwrap_or_default();
+                let problem = job.round.problem().unwrap_or_default();
                 // There may be space by now.
                 saved(inner.history.complete(id, &job.recording));
                 saved(inner.history.change(id, |e| {
@@ -794,7 +813,7 @@ impl Phone {
                 events.push(Event::Failed { id, place, problem });
                 events.push(Event::History);
                 events.into_iter().for_each(|e| self.tell(e));
-                return;
+                return went_on;
             }
         };
         let Some(text) = text else {
@@ -807,7 +826,7 @@ impl Phone {
             });
             events.push(Event::History);
             events.into_iter().for_each(|e| self.tell(e));
-            return;
+            return went_on;
         };
         let text = text.trim().to_owned();
         // Saved first: whatever happens next, the text isn't lost.
@@ -824,6 +843,7 @@ impl Phone {
         // Still a job, so that the connection stays and `typed` knows it.
         let to = job.to;
         job.private = forget;
+        job.answered = true;
         if to != To::History {
             inner.jobs.insert(id, job);
         }
@@ -844,6 +864,7 @@ impl Phone {
                 }
             }
         }
+        went_on
     }
 
     /// The text is at the phone's cursor or on its clipboard.
@@ -906,7 +927,7 @@ impl Phone {
         self.connect();
         {
             let mut inner = lock(&self.0.inner);
-            let first = self.look(&inner).transcriber.ok_or(Cant::Unpaired)?;
+            let round = self.first_round(&inner).ok_or(Cant::Unpaired)?;
             if inner.jobs.contains_key(&id) {
                 return Err(Cant::Recording);
             }
@@ -917,17 +938,18 @@ impl Phone {
                     place: Place::App,
                     to: To::History,
                     target: None,
-                    asked: vec![first],
-                    problem: None,
+                    round,
+                    finished: Some(Instant::now()),
+                    answered: false,
                     private: false,
                     recording: Recording::complete(pcm),
-                    cancel: CancelToken::new(),
                     journal: None,
                 },
             );
             saved(inner.history.change(id, |e| e.busy = true));
         }
         self.ask(id);
+        self.mind(id);
         self.tell(Event::History);
         Ok(())
     }

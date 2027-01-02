@@ -23,6 +23,7 @@ use yappr_core::{
     insert::can_type,
     languages,
     net::{client::PairError, protocol::Manage},
+    order::Who,
     recommend::{Alternative, Better, Recommendation, Runs, recommend},
     settings::Press,
     setup::{Facts, Progress, Step},
@@ -739,7 +740,7 @@ impl Main {
                                 |this, cx| {
                                     this.change(|s| {
                                         s.computers.share = false;
-                                        s.computers.transcribe_on = None;
+                                        s.computers.put_first(Who::Here);
                                     });
                                     this.go_on(|p| p.several = Some(false), cx);
                                 },
@@ -780,7 +781,7 @@ impl Main {
                                 |this, cx| {
                                     this.change(|s| {
                                         s.computers.share = true;
-                                        s.computers.transcribe_on = None;
+                                        s.computers.put_first(Who::Here);
                                     });
                                     this.go_on(|p| p.this_one = Some(true), cx);
                                 },
@@ -795,10 +796,14 @@ impl Main {
                                 t,
                                 cx,
                                 |this, cx| {
-                                    let first = this.view.remotes.first().map(|r| r.id.clone());
+                                    let v = &this.view;
+                                    let another = v.chosen().or(v.remotes.first());
+                                    let another = another.map(|r| Who::Computer(r.id.clone()));
                                     this.change(move |s| {
                                         s.computers.share = false;
-                                        s.computers.transcribe_on = s.computers.transcribe_on.take().or(first);
+                                        if let Some(another) = another {
+                                            s.computers.put_first(another);
+                                        }
                                     });
                                     this.go_on(|p| p.this_one = Some(false), cx);
                                 },
@@ -856,6 +861,7 @@ impl Main {
             }
             Step::WhenOff => {
                 let advice = self.advice();
+                let steps_in = s.computers.order.contains(&Who::Here);
                 let here = if v.works_alone() {
                     "It already has a\nmodel for that".into()
                 } else {
@@ -883,11 +889,14 @@ impl Main {
                                 false,
                                 format!("This {noun} steps in"),
                                 here,
-                                s.computers.step_in && v.works_alone(),
+                                steps_in && v.works_alone(),
                                 t,
                                 cx,
                                 move |this, cx| {
-                                    this.change(|s| s.computers.step_in = true);
+                                    this.change(|s| {
+                                        s.computers.leave_out(&Who::Here);
+                                        s.computers.order.push(Who::Here);
+                                    });
                                     if let Some(model) =
                                         model.as_ref().filter(|_| !this.view.works_alone())
                                     {
@@ -902,11 +911,11 @@ impl Main {
                                 true,
                                 format!("Wait for {other}"),
                                 format!("Your recording is kept\nuntil {other} is back"),
-                                !s.computers.step_in,
+                                !steps_in,
                                 t,
                                 cx,
                                 |this, cx| {
-                                    this.change(|s| s.computers.step_in = false);
+                                    this.change(|s| s.computers.leave_out(&Who::Here));
                                     this.go_on(|_| {}, cx);
                                 },
                             )),

@@ -23,6 +23,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc, time::Duration
 use yappr_core::{
     app::{App as Core, Do},
     net::client::Link,
+    order::Who,
     player::Player,
     recorder::Device,
     settings::{Press, Settings},
@@ -265,7 +266,7 @@ impl Main {
         self.big.update(cx, |big, cx| big.show(scene, cx));
         let up = self
             .view
-            .chosen()
+            .partner()
             .is_none_or(|r| r.is_connected() || r.link == Link::Connecting);
         self.link.update(cx, |link, cx| {
             link.show(if up { Scene::Link } else { Scene::Failed }, cx)
@@ -512,26 +513,26 @@ impl Main {
         cx: &mut Context<Self>,
     ) {
         let v = self.view.clone();
-        let chosen = v.settings.computers.transcribe_on.clone();
+        let order = v.order();
         let mut items: Vec<Item> = v
             .remotes
             .iter()
             .map(|r| {
-                let id = r.id.clone();
+                let who = Who::Computer(r.id.clone());
+                let chosen = order.first() == Some(&who);
                 Item::new(r.about.name.clone(), move |this, _, _| {
-                    let id = id.clone();
-                    this.change(move |s| s.computers.transcribe_on = Some(id));
+                    this.put_first(who.clone());
                 })
                 .icon(Icon::for_kind(r.about.kind))
-                .chosen(chosen.as_ref() == Some(&r.id))
+                .chosen(chosen)
             })
             .collect();
         items.push(
             Item::new(format!("This {}", v.noun()), |this, _, _| {
-                this.change(|s| s.computers.transcribe_on = None);
+                this.put_first(Who::Here);
             })
             .icon(Icon::for_kind(v.about.kind))
-            .chosen(chosen.is_none()),
+            .chosen(order.first() == Some(&Who::Here)),
         );
         self.open_menu(place, 250., Some("Transcribe on".into()), items, window, cx);
     }

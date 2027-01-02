@@ -177,7 +177,7 @@ fn command(pressed: Pressed, press: Press) -> Option<Command> {
 fn words(notice: &Notice) -> Option<(String, &'static str, Option<i64>)> {
     match notice {
         // Nothing is wrong.
-        Notice::UsingThis | Notice::OnClipboard => None,
+        Notice::Using(_) | Notice::OnClipboard => None,
         Notice::Copied => Some((
             "Copied instead".into(),
             "Your text is on the clipboard. Paste it where you want it.",
@@ -216,7 +216,7 @@ mod tests {
 
     #[test]
     fn only_problems_become_notifications() {
-        assert_eq!(words(&Notice::UsingThis), None);
+        assert_eq!(words(&Notice::Using(None)), None);
         assert_eq!(words(&Notice::Copied).unwrap().0, "Copied instead");
         let failed = |entry| Notice::Failed {
             entry,

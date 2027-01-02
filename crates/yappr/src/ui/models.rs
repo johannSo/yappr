@@ -15,6 +15,7 @@ use yappr_core::{
     catalog::{Model, catalog, size},
     languages,
     net::protocol::{Download, DownloadProblem, Manage},
+    order::Who,
     recommend::{most_accurate, recommend},
     view::{Remote, model_name},
 };
@@ -199,9 +200,11 @@ impl Main {
                     )
                 })
                 .collect();
-            let note = reserve
-                .filter(|_| v.settings.computers.step_in)
-                .map(|r| format!("Used when {} is off", r.about.name));
+            let at = v.order().iter().position(|w| *w == Who::Here);
+            let note = reserve.zip(at).map(|(first, at)| match at {
+                1 => format!("Used when {} can’t", first.about.name),
+                _ => "Used when the others can’t".into(),
+            });
             body = body
                 .child(parts::section(
                     format!("On this {}", v.noun()),

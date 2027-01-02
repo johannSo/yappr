@@ -62,7 +62,10 @@ pub struct Computer {
     clients: Arc<Clients>,
     server: Option<Server>,
     pub status: tokio::sync::watch::Sender<Status>,
-    _runtime: tokio::runtime::Runtime,
+    runtime: tokio::runtime::Runtime,
+    dir: PathBuf,
+    name: String,
+    port: u16,
 }
 
 impl Computer {
@@ -86,27 +89,36 @@ impl Computer {
             ..Status::default()
         })
         .0;
-        let clients = Arc::new(Clients::load(&dir).unwrap());
-        let server = runtime
-            .block_on(Server::start(
-                Arc::new(Identity::load_or_create(&dir).unwrap()),
-                clients.clone(),
-                About {
-                    name: name.into(),
-                    kind: Kind::Computer,
-                },
-                0,
-                desk.clone(),
-                status.subscribe(),
-            ))
-            .unwrap();
-        Self {
+        let mut computer = Self {
             desk,
-            clients,
-            server: Some(server),
+            clients: Arc::new(Clients::load(&dir).unwrap()),
+            server: None,
             status,
-            _runtime: runtime,
-        }
+            runtime,
+            dir,
+            name: name.into(),
+            port: 0,
+        };
+        computer.turn_on();
+        computer
+    }
+
+    /// At the same port as before.
+    pub fn turn_on(&mut self) {
+        let server = self.runtime.block_on(Server::start(
+            Arc::new(Identity::load_or_create(&self.dir).unwrap()),
+            self.clients.clone(),
+            About {
+                name: self.name.clone(),
+                kind: Kind::Computer,
+            },
+            self.port,
+            self.desk.clone(),
+            self.status.subscribe(),
+        ));
+        let server = server.unwrap();
+        self.port = server.port();
+        self.server = Some(server);
     }
 
     pub fn port(&self) -> u16 {

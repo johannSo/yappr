@@ -6,7 +6,8 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::{fs, path::Path};
+use std::{collections::HashSet, fs, path::Path};
+use yappr_link::order::Who;
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -89,15 +90,85 @@ pub enum TypingTool {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(from = "SavedComputers", into = "SavedComputers")]
 pub struct Computers {
-    /// The paired computer that transcribes, or `None` for this one.
-    pub transcribe_on: Option<String>,
-    /// Transcribe here while the other computer can't be reached.
-    pub step_in: bool,
+    /// Who transcribes, the first choice first. Whoever isn't in it is left
+    /// out. Without anyone it's this computer.
+    pub order: Vec<Who>,
     /// Let paired computers use this one.
     pub share: bool,
     pub port: u16,
+}
+
+/// [`Computers`] in the file. Yappr up to 1.4 only knows one other computer. It
+/// still finds what it knows, should someone go back to it, and what it wrote
+/// becomes the order that does the same.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+struct SavedComputers {
+    /// Yappr 1.4 doesn't know this and leaves it out when it saves.
+    order: Option<Vec<Who>>,
+    /// The first one in the order, or `None` for this computer.
+    transcribe_on: Option<String>,
+    /// Whether this computer is in the order.
+    step_in: bool,
+    share: bool,
+    port: u16,
+}
+
+impl Default for SavedComputers {
+    fn default() -> Self {
+        Self {
+            order: None,
+            transcribe_on: None,
+            step_in: true,
+            share: false,
+            port: DEFAULT_PORT,
+        }
+    }
+}
+
+impl From<SavedComputers> for Computers {
+    fn from(saved: SavedComputers) -> Self {
+        let old = || {
+            let other = saved.transcribe_on.map(Who::Computer);
+            let here = saved.step_in.then_some(Who::Here);
+            other.into_iter().chain(here).collect()
+        };
+        let mut order: Vec<Who> = saved.order.unwrap_or_else(old);
+        let mut seen = HashSet::new();
+        order.retain(|w| seen.insert(w.clone()));
+        Self {
+            order,
+            share: saved.share,
+            port: saved.port,
+        }
+    }
+}
+
+impl From<Computers> for SavedComputers {
+    fn from(computers: Computers) -> Self {
+        let first = computers.order.first();
+        Self {
+            transcribe_on: first.and_then(Who::computer).map(str::to_owned),
+            step_in: computers.order.contains(&Who::Here),
+            order: Some(computers.order),
+            share: computers.share,
+            port: computers.port,
+        }
+    }
+}
+
+impl Computers {
+    /// The others stay in their order.
+    pub fn put_first(&mut self, who: Who) {
+        self.leave_out(&who);
+        self.order.insert(0, who);
+    }
+
+    pub fn leave_out(&mut self, who: &Who) {
+        self.order.retain(|w| w != who);
+    }
 }
 
 pub const DEFAULT_PORT: u16 = 7411;
@@ -155,12 +226,7 @@ impl Default for Dictation {
 
 impl Default for Computers {
     fn default() -> Self {
-        Self {
-            transcribe_on: None,
-            step_in: true,
-            share: false,
-            port: DEFAULT_PORT,
-        }
+        SavedComputers::default().into()
     }
 }
 
@@ -483,7 +549,7 @@ to = "GUI"
     #[test]
     fn settings_survive_a_round_trip() {
         let mut settings = Settings::default();
-        settings.computers.transcribe_on = Some("abc".into());
+        settings.computers.order = vec![Who::Computer("abc".into()), Who::Here];
         settings.dictation.press = Press::Once;
         settings.dictation.key = "SUPER + CTRL + space".into();
         settings.dictation.cancel_key = Some("SUPER + Escape".into());
@@ -493,6 +559,80 @@ to = "GUI"
         });
         let text = toml::to_string_pretty(&settings).unwrap();
         assert_eq!(Settings::parse(&text).unwrap(), settings);
+    }
+
+    /// `[computers]` as Yappr 1.4 writes it.
+    fn old(transcribe_on: &str, step_in: bool) -> String {
+        format!("[computers]\n{transcribe_on}\nstep_in = {step_in}\nshare = true\nport = 7411\n")
+    }
+
+    #[test]
+    fn the_chosen_computer_becomes_an_order_that_does_the_same() {
+        let order = |text: &str| Settings::parse(text).unwrap().computers.order;
+        let desktop = || Who::Computer("abc".into());
+        let chosen = "transcribe_on = \"abc\"";
+        assert_eq!(order(&old(chosen, true)), [desktop(), Who::Here]);
+        assert_eq!(order(&old(chosen, false)), [desktop()]);
+        assert_eq!(order(&old("", true)), [Who::Here]);
+        assert_eq!(order(&old("", false)), []);
+        assert_eq!(order(""), [Who::Here]);
+        assert!(Settings::parse(&old(chosen, true)).unwrap().computers.share);
+    }
+
+    #[test]
+    fn going_back_to_the_older_version_finds_what_it_knows() {
+        /// What Yappr 1.4 reads and writes.
+        #[derive(Debug, PartialEq, Serialize, Deserialize)]
+        struct Old {
+            transcribe_on: Option<String>,
+            step_in: bool,
+            share: bool,
+            port: u16,
+        }
+        #[derive(Serialize, Deserialize)]
+        struct File {
+            computers: Old,
+        }
+        let computer = |id: &str| Who::Computer(id.into());
+        for (order, transcribe_on, step_in, again) in [
+            (
+                vec![computer("a"), computer("b"), Who::Here],
+                Some("a"),
+                true,
+                vec![computer("a"), Who::Here],
+            ),
+            (
+                vec![computer("b"), computer("a")],
+                Some("b"),
+                false,
+                vec![computer("b")],
+            ),
+            (vec![Who::Here, computer("a")], None, true, vec![Who::Here]),
+            (vec![], None, false, vec![]),
+        ] {
+            let mut settings = Settings::default();
+            settings.computers.order = order;
+            let text = toml::to_string_pretty(&settings).unwrap();
+            assert_eq!(Settings::parse(&text).unwrap(), settings);
+            let file: File = toml::from_str(&text).unwrap();
+            assert_eq!(file.computers.transcribe_on.as_deref(), transcribe_on);
+            assert_eq!(file.computers.step_in, step_in);
+            // It changes something, and later there is an update again.
+            let text = toml::to_string_pretty(&file).unwrap();
+            assert_eq!(Settings::parse(&text).unwrap().computers.order, again);
+        }
+    }
+
+    #[test]
+    fn nobody_is_in_the_order_twice() {
+        let text = "[computers]\norder = [\"a\", \"here\", \"a\"]\n";
+        let mut computers = Settings::parse(text).unwrap().computers;
+        let a = || Who::Computer("a".into());
+        assert_eq!(computers.order, [a(), Who::Here]);
+        computers.put_first(Who::Here);
+        assert_eq!(computers.order, [Who::Here, a()]);
+        computers.leave_out(&a());
+        assert_eq!(computers.order, [Who::Here]);
     }
 
     #[test]
