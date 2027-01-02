@@ -15,7 +15,9 @@ use yappr_link::{
     order::Who,
     protocol::Refusal,
 };
-use yappr_phone::{Event, Phone, Settings, Snapshot, history::Entry, taught::Word, typing::Typing};
+use yappr_phone::{
+    Event, Phone, Settings, Snapshot, history::Entry, shared::Shown, taught::Word, typing::Typing,
+};
 
 #[cfg(target_os = "android")]
 mod android;
@@ -141,7 +143,8 @@ fn history() -> Result<Vec<Entry>> {
     Ok(phone()?.history())
 }
 
-#[tauri::command]
+/// Not on the window's thread: half an hour of sound takes a moment to read.
+#[tauri::command(async)]
 fn again(id: u64) -> Result<()> {
     phone()?.again(id).map_err(|e| format!("{e:?}"))
 }
@@ -155,6 +158,18 @@ fn delete(id: u64) -> Result<()> {
 #[tauri::command]
 fn clear_history() -> Result<()> {
     phone()?.clear_history();
+    Ok(())
+}
+
+/// What another app shared, while its page is open.
+#[tauri::command]
+fn shown() -> Result<Option<Shown>> {
+    Ok(phone()?.shown())
+}
+
+#[tauri::command]
+fn close_shown(id: u64) -> Result<()> {
+    phone()?.close_shown(id);
     Ok(())
 }
 
@@ -245,6 +260,8 @@ pub fn run() {
             again,
             delete,
             clear_history,
+            shown,
+            close_shown,
             forget_words,
             words,
             teach,

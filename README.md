@@ -473,6 +473,10 @@ that off, or let it forget everything.
 or by holding a word you just typed. Only these are shared. Your computers spell
 them right when you speak, and the phone knows those of your computers.
 
+**A voice message**, such as one from WhatsApp: share it and choose Yappr. The app
+shows its text, with a button to copy it. Nothing is typed anywhere. This works
+with every recording that Android can play, up to 30 minutes long.
+
 If no computer is on, the recording stays in the phone's History with "Try
 again". Away from home it works through a VPN. The app doesn't update itself:
 install the new APK over the old one.

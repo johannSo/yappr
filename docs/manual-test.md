@@ -140,6 +140,11 @@ automatic tests.
 - [ ] The same with the computer off. The keyboard is back after the message, and the
       recording is in the History.
 - [ ] On a Samsung phone and with Gboard, the page says that it isn't possible.
+- [ ] Share a voice message from WhatsApp to Yappr, once with Yappr closed. Its text
+      is there and can be copied, and nothing is typed on the computer. Go back.
+- [ ] The same with the computer off. The recording is in the History, and "Try
+      again" works once the computer is on.
+- [ ] Share a song from the file manager, and one that is longer than 30 minutes.
 - [ ] Take a call while it listens.
 - [ ] Add the tile in the app's Settings, under "A tile for notes". Swipe down in a
       chat with the keyboard open, tap the tile, speak, and tap it again. The keyboard

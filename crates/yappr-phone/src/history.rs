@@ -35,6 +35,27 @@ pub struct Entry {
     /// Being recorded or transcribed right now.
     #[serde(default)]
     pub busy: bool,
+    /// Someone shared it from another app instead of saying it here.
+    #[serde(default)]
+    pub shared: bool,
+    /// Its text is never written down. It's gone once its page is closed, or
+    /// with the app.
+    #[serde(skip)]
+    pub passing: bool,
+}
+
+impl Entry {
+    fn new(id: u64) -> Self {
+        Self {
+            id,
+            text: None,
+            problem: None,
+            typed_on: None,
+            busy: true,
+            shared: false,
+            passing: false,
+        }
+    }
 }
 
 pub struct History {
@@ -74,17 +95,16 @@ impl History {
     fn pick_up(&mut self) -> Result<()> {
         for file in fs::read_dir(self.dir.join("recordings"))?.flatten() {
             let name = file.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".part") {
+                // Half a voice message would look like a whole one. The app it
+                // came from still has it.
+                let _ = fs::remove_file(file.path());
+            }
             let id = name.strip_suffix(".pcm").and_then(|n| n.parse().ok());
             if let Some(id) = id
                 && self.get(id).is_none()
             {
-                self.entries.push(Entry {
-                    id,
-                    text: None,
-                    problem: None,
-                    typed_on: None,
-                    busy: true,
-                });
+                self.entries.push(Entry::new(id));
             }
         }
         for id in self.entries.iter().map(|e| e.id).collect::<Vec<_>>() {
@@ -107,14 +127,15 @@ impl History {
         self.save()
     }
 
-    fn file(&self, id: u64) -> PathBuf {
+    pub fn file(&self, id: u64) -> PathBuf {
         self.dir.join("recordings").join(format!("{id}.pcm"))
     }
 
     fn save(&self) -> Result<()> {
+        let lasting: Vec<&Entry> = self.entries.iter().filter(|e| !e.passing).collect();
         write_private(
             &self.dir.join("history.json"),
-            &serde_json::to_vec(&self.entries)?,
+            &serde_json::to_vec(&lasting)?,
         )
     }
 
@@ -128,34 +149,49 @@ impl History {
 
     /// Makes an entry and the file its recording goes to.
     pub fn begin(&mut self, now: u64) -> Result<(u64, Journal)> {
-        let id = now.max(self.last + 1);
-        self.last = id;
-        let file = fs::OpenOptions::new()
-            .create_new(true)
-            .append(true)
-            .open(self.file(id))
-            .context("the recording can't be saved")?;
-        self.entries.insert(
-            0,
-            Entry {
-                id,
-                text: None,
-                problem: None,
-                typed_on: None,
-                busy: true,
-            },
-        );
+        let id = self.next(now);
+        let file = create(&self.file(id))?;
+        self.insert(Entry::new(id)).inspect_err(|_| {
+            let _ = fs::remove_file(self.file(id));
+        })?;
+        Ok((id, Journal(file)))
+    }
+
+    /// The same for one that is shared from another app. Until all of it has
+    /// arrived it isn't a recording yet.
+    pub fn receive(&mut self, now: u64) -> Result<(u64, Arriving)> {
+        let id = self.next(now);
+        let whole = self.file(id);
+        let part = whole.with_extension("part");
+        let journal = Journal(create(&part)?);
+        let arriving = Arriving {
+            journal,
+            part,
+            whole,
+        };
+        self.insert(Entry {
+            shared: true,
+            ..Entry::new(id)
+        })?;
+        Ok((id, arriving))
+    }
+
+    fn next(&mut self, now: u64) -> u64 {
+        self.last = now.max(self.last + 1);
+        self.last
+    }
+
+    fn insert(&mut self, entry: Entry) -> Result<()> {
+        let id = entry.id;
+        self.entries.insert(0, entry);
         let mut texts = 0;
         self.entries.retain(|e| {
             texts += usize::from(e.text.is_some());
             e.text.is_none() || texts <= MOST
         });
-        if let Err(e) = self.save() {
-            self.entries.retain(|e| e.id != id);
-            let _ = fs::remove_file(self.file(id));
-            return Err(e);
-        }
-        Ok((id, Journal(file)))
+        // Nothing will ever come of one that couldn't begin.
+        self.save()
+            .inspect_err(|_| self.entries.retain(|e| e.id != id))
     }
 
     /// Writes the whole recording again if its file couldn't keep up, for
@@ -211,11 +247,14 @@ impl History {
     fn length(&self, id: u64) -> f64 {
         fs::metadata(self.file(id)).map_or(0., |m| audio::seconds(m.len() as usize / 2))
     }
+}
 
-    pub fn recording(&self, id: u64) -> Result<Vec<f32>> {
-        let bytes = fs::read(self.file(id)).context("the recording is gone")?;
-        Ok(samples(&bytes))
-    }
+fn create(path: &Path) -> Result<fs::File> {
+    fs::OpenOptions::new()
+        .create_new(true)
+        .append(true)
+        .open(path)
+        .context("the recording can't be saved")
 }
 
 /// The file a recording goes to while it grows.
@@ -225,6 +264,37 @@ impl Journal {
     pub fn add(&mut self, pcm: &[u8]) -> std::io::Result<()> {
         self.0.write_all(pcm)
     }
+}
+
+/// The file of a shared recording while it's decoded. It's gone again if it
+/// never becomes a whole one.
+pub struct Arriving {
+    journal: Journal,
+    part: PathBuf,
+    whole: PathBuf,
+}
+
+impl Arriving {
+    pub fn add(&mut self, pcm: &[u8]) -> std::io::Result<()> {
+        self.journal.add(pcm)
+    }
+
+    /// From now on it's a recording like any other.
+    pub fn arrived(&self) -> std::io::Result<()> {
+        fs::rename(&self.part, &self.whole)
+    }
+}
+
+impl Drop for Arriving {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.part);
+    }
+}
+
+/// All of a recording. It may be half an hour, so nobody should wait for it.
+pub fn read(file: &Path) -> Result<Vec<f32>> {
+    let bytes = fs::read(file).context("the recording is gone")?;
+    Ok(samples(&bytes))
 }
 
 /// 16-bit samples, as Android's microphone gives them.

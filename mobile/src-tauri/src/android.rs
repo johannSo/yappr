@@ -14,10 +14,12 @@ use std::{
         Mutex, OnceLock, PoisonError,
         mpsc::{Receiver, channel},
     },
+    time::Duration,
 };
 use yappr_dots::{Colours, Scene, Small};
 use yappr_phone::{
     Cant, Phone, Place, To,
+    shared::Sound,
     tile::{Held, Tap},
     typing::{
         Hand, List, Press, Typing,
@@ -221,6 +223,65 @@ pub extern "system" fn Java_io_github_johannso_yappr_Phone_nativeTyped<'l>(
 ) {
     if let Some(phone) = phone() {
         phone.typed(id as u64);
+    }
+}
+
+/// Another app shares a recording. Its number, or 0 if there can't be one.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Phone_nativeShare<'l>(
+    _: JNIEnv<'l>,
+    _: JClass<'l>,
+) -> jlong {
+    phone().and_then(Phone::share).map_or(0, |id| id as jlong)
+}
+
+/// How long the file says it is. False if the rest isn't needed.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Phone_nativeSharedLength<'l>(
+    _: JNIEnv<'l>,
+    _: JClass<'l>,
+    id: jlong,
+    microseconds: jlong,
+) -> jboolean {
+    let length = Duration::from_micros(u64::try_from(microseconds).unwrap_or(0));
+    phone()
+        .is_some_and(|p| p.shared_length(id as u64, length))
+        .into()
+}
+
+/// False if the rest isn't needed.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Phone_nativeSharedSound<'l>(
+    env: JNIEnv<'l>,
+    _: JClass<'l>,
+    id: jlong,
+    rate: jint,
+    channels: jint,
+    encoding: jint,
+    pcm: JByteArray<'l>,
+) -> jboolean {
+    let number = |n: jint| u32::try_from(n).unwrap_or(0);
+    let sound = Sound {
+        rate: number(rate),
+        channels: number(channels),
+        encoding: number(encoding),
+    };
+    match (phone(), env.convert_byte_array(&pcm)) {
+        (Some(phone), Ok(pcm)) => phone.shared_sound(id as u64, sound, &pcm).into(),
+        _ => 0,
+    }
+}
+
+/// Waits for a computer, so never on the main thread.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_johannso_yappr_Phone_nativeShared<'l>(
+    _: JNIEnv<'l>,
+    _: JClass<'l>,
+    id: jlong,
+    whole: jboolean,
+) {
+    if let Some(phone) = phone() {
+        phone.shared(id as u64, whole != 0);
     }
 }
 

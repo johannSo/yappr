@@ -16,7 +16,8 @@ import org.json.JSONObject
  * The way into Rust, where everything is decided (`src-tauri/src/android.rs`,
  * `crates/yappr-phone`). The app, the keyboard, the bubble and the tile share it.
  *
- * Everything here belongs to the main thread, except [audio].
+ * Everything here belongs to the main thread, except [audio] and what a
+ * [SharedFile] needs.
  */
 object Phone {
   /** Where someone speaks. The numbers are the same in `android.rs`. */
@@ -170,6 +171,16 @@ object Phone {
   fun stop(id: Long) = nativeStop(id)
   fun cancel(id: Long) = nativeCancel(id)
 
+  /** Another app shares a recording. Its number, or 0 if there can't be one. */
+  fun share() = nativeShare()
+  /** How long the file says it is. False if the rest isn't needed. */
+  fun sharedLength(id: Long, microseconds: Long) = nativeSharedLength(id, microseconds)
+  /** False if the rest isn't needed. The encoding is one of `AudioFormat`. */
+  fun sharedSound(id: Long, rate: Int, channels: Int, encoding: Int, pcm: ByteArray) =
+    nativeSharedSound(id, rate, channels, encoding, pcm)
+  /** That was all of it, or all that could be read. Takes a while. */
+  fun shared(id: Long, whole: Boolean) = nativeShared(id, whole)
+
   fun levels() = nativeLevels()
   /** From 0 to 1. */
   fun loudness() = nativeLoudness()
@@ -192,6 +203,12 @@ object Phone {
   @JvmStatic private external fun nativeStop(id: Long)
   @JvmStatic private external fun nativeCancel(id: Long)
   @JvmStatic private external fun nativeTyped(id: Long)
+  @JvmStatic private external fun nativeShare(): Long
+  @JvmStatic private external fun nativeSharedLength(id: Long, microseconds: Long): Boolean
+  @JvmStatic private external fun nativeSharedSound(
+    id: Long, rate: Int, channels: Int, encoding: Int, pcm: ByteArray,
+  ): Boolean
+  @JvmStatic private external fun nativeShared(id: Long, whole: Boolean)
   @JvmStatic private external fun nativeLevels(): Long
   @JvmStatic private external fun nativeLoudness(): Float
   @JvmStatic private external fun nativeDots(

@@ -19,6 +19,7 @@ import android.view.inputmethod.InputMethodManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
+import androidx.core.content.IntentCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
@@ -47,6 +48,11 @@ class MainActivity : TauriActivity() {
     }
     super.onCreate(savedInstanceState)
     intent?.let(::remember)
+    // Android gives the same intent again to an app it had ended, or that is
+    // opened from the list of recent ones.
+    val old = savedInstanceState != null ||
+      (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+    if (!old) intent?.let(::receive)
 
     // Edge to edge, Android no longer resizes the window for the keyboard;
     // it slides the whole page up instead, status bar and all. Make room for
@@ -68,8 +74,16 @@ class MainActivity : TauriActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     remember(intent)
+    receive(intent)
     // If they are on the screen already, nothing else tells them.
     tell("asked", true)
+  }
+
+  /** Another app shares something with Yappr. The screens show what becomes of it. */
+  private fun receive(intent: Intent) {
+    if (intent.action != Intent.ACTION_SEND) return
+    val file = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+    SharedFile(applicationContext, file).read()
   }
 
   /** What the keyboard, the bubble or the tile sent someone here for. */

@@ -12,7 +12,7 @@ Yappr for Linux never needs Android.
 
 Everything is decided in `crates/yappr-phone`, which knows no Android: when to
 connect, what is saved, where a text goes. Start there for anything about
-behaviour. This folder only records, types and draws.
+behaviour. This folder only records, decodes, types and draws.
 
 - `src/` are the screens, in React. `phone.ts` is their way to Rust, `android.ts`
   the one to Kotlin. `pages/` has a file per tab, `setup/` the first questions.
@@ -42,8 +42,10 @@ behaviour. This folder only records, types and draws.
     to `ACTION_RECOGNIZE_SPEECH`. Both show `VoiceView.kt` and share `Voice.kt`.
     Rust decides who may start it and what they're told
     (`crates/yappr-phone/src/voice.rs`).
+  - `SharedFile.kt` decodes a recording that another app shares. What it has to
+    sound like and what becomes of it is in `crates/yappr-phone/src/shared.rs`.
   - `MainActivity.kt` tells the screens which permissions are there and opens
-    Android's settings.
+    Android's settings. It also gets what other apps share.
   - `Theme.kt` is written by a test, as is `src/theme.css`. The colours are in
     `crates/yappr/src/ui/theme.rs`.
 
@@ -90,8 +92,8 @@ sounds to `typing/sounds.rs`.
 
 ## Building
 
-You need Rust, [Bun](https://bun.sh), JDK 21 and the Android SDK with platform
-37 and an NDK.
+You need Rust, [Bun](https://bun.sh), JDK 21 or 25 and the Android SDK with
+platform 37 and an NDK.
 
 ```bash
 rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android wasm32-unknown-unknown
@@ -164,4 +166,15 @@ with 16 bits and one channel, without a header:
 
 ```bash
 tail -c +45 ../assets/speech/jfk.wav > /tmp/speech.pcm && adb push /tmp/speech.pcm /data/local/tmp/ && adb shell "run-as io.github.johannso.yappr sh -c 'mkdir -p files; cat /data/local/tmp/speech.pcm > files/speech.pcm'"
+```
+
+To share a voice message without another app, put one on the emulator and look up
+its number:
+
+```bash
+ffmpeg -i ../assets/speech/jfk.wav -c:a libopus -b:a 16k /tmp/voice.ogg && adb push /tmp/voice.ogg /sdcard/Music/ && adb shell content call --uri content://media --method scan_volume --arg external_primary && adb shell content query --uri content://media/external/audio/media --projection _id:_display_name
+```
+
+```bash
+FILE=content://media/external/audio/media/<number>; adb shell am start -a android.intent.action.SEND -t audio/ogg -d $FILE --eu android.intent.extra.STREAM $FILE --grant-read-uri-permission -n io.github.johannso.yappr/.MainActivity
 ```

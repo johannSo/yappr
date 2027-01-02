@@ -3,33 +3,50 @@
 
 import { useEffect, useRef } from "react";
 
-/** Steps of what just closed. */
-let spare = 0;
+/** What is open, the last one on top. The gesture only closes that one. */
+const open: (() => void)[] = [];
+/** On the way back because something was closed with a button. */
+let going = false;
 
-export const useBack = (close: () => void, open = true) => {
+/** How many steps there are. Each one has its number. */
+const steps = () => (history.state as number | null) ?? 0;
+
+/**
+ * As many steps as there are open things. Not at once for each: one may take
+ * the place of another, such as what another app shared.
+ */
+const even = () => {
+  if (going) return;
+  const extra = steps() - open.length;
+  if (extra > 0) {
+    going = true;
+    history.go(-extra);
+  }
+  for (let n = extra; n < 0; n += 1) history.pushState(steps() + 1, "");
+};
+
+window.addEventListener("popstate", () => {
+  if (going) {
+    going = false;
+    // Something else may have opened meanwhile.
+    even();
+  } else {
+    while (open.length > steps()) open.pop()?.();
+  }
+});
+
+export const useBack = (close: () => void, isOpen = true) => {
   const latest = useRef(close);
   latest.current = close;
   useEffect(() => {
-    if (!open) return;
-    let gone = false;
-    // One page may lead to another. Going back for the first would only arrive
-    // when the second is open, and close that.
-    if (spare > 0) spare -= 1;
-    else history.pushState(null, "");
-    const back = () => {
-      gone = true;
-      latest.current();
-    };
-    window.addEventListener("popstate", back, { once: true });
+    if (!isOpen) return;
+    const back = () => latest.current();
+    open.push(back);
+    queueMicrotask(even);
     return () => {
-      window.removeEventListener("popstate", back);
-      // Closed with a button: the step isn't needed any more.
-      if (gone) return;
-      spare += 1;
-      queueMicrotask(() => {
-        if (spare > 0) history.go(-spare);
-        spare = 0;
-      });
+      const at = open.indexOf(back);
+      if (at >= 0) open.splice(at, 1);
+      queueMicrotask(even);
     };
-  }, [open]);
+  }, [isOpen]);
 };

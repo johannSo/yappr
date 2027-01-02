@@ -519,6 +519,27 @@ They are in the git history before 1.0. `data/` is untouched.
   guess. The languages from Yappr's settings count, as in the bubble.
 - **A password manager's suggestions are drawn by Android.** The keyboard only gives
   them room and never sees what they say.
+- **A shared voice message only goes into the History,** the same way as "Try
+  again". Someone else spoke it and nobody chose a cursor, so it's never typed or
+  copied by itself, whatever is chosen on the Dictation page.
+- **It may be 30 minutes long,** not 5 like a dictation: nobody forgot to stop, and
+  it's what a computer accepts. A file that says it's longer is refused before it's
+  decoded.
+- **A shared file that is too long, broken or without words leaves nothing in the
+  History,** because the other app still has it. The page says why. If Android ends
+  the app in the middle of decoding, that part is thrown away too: half a message
+  would look like a whole one.
+- **Without a history, the text of a shared file is there until its page is closed**
+  and never written down. Nothing else would show it.
+- The page of a shared file stays until someone closes it, so looking something up
+  in the chat doesn't lose it. The next one takes its place.
+- **Android decodes, Rust does the rest.** So Yappr brings no decoders of its own and
+  plays what the phone plays. Mixing the channels and the change to 16 kHz can be
+  tested without a phone.
+- **Only what another app hands out is read,** never a path. A path could name a file
+  of Yappr's own, such as the pairing.
+- Several files at once can't be shared. Each has a page of its own, and only one
+  can be shown.
 - Passwords can't be spoken. What is said into a private tab isn't kept once it's
   typed.
 - Nothing is backed up to Google, neither the history nor the pairing.
